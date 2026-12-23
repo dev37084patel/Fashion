@@ -1,6 +1,6 @@
 {
-  "name": "",
-  "description": "",
+  "name": "KALA — Luxury AI Fashion House",
+  "description": "Contemporary monochrome fashion e-commerce platform featuring an editorial storefront, Cloud SQL PostgreSQL backend, multi-method INR checkout (UPI, Bank Transfer, COD, Stripe), Gemini AI personal stylist, outfit generator, smart search, and admin studio.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
