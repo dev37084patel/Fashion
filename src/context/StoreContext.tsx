@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
-import { auth, authFetch, logOut } from '../lib/firebase.ts';
+import { auth, authFetch, getOtpSessionToken, hasActiveSession, logOut, subscribeOtpSession } from '../lib/firebase.ts';
 import { formatPriceForCountry, getCountryByCode, type CountryCurrency } from '../lib/format.ts';
 import type { CartState, Product, UserAccount, UserProfile } from '../types/store.ts';
 
@@ -156,7 +156,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   };
 
   const refreshAccount = useCallback(async () => {
-    if (!auth.currentUser) {
+    if (!hasActiveSession()) {
       setAccount(null);
       setProfile(null);
       return;
@@ -174,7 +174,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const refreshCart = useCallback(async () => {
-    if (!auth.currentUser) {
+    if (!hasActiveSession()) {
       setCart(computeGuestCart(readGuestCart()));
       return;
     }
@@ -189,7 +189,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const refreshWishlist = useCallback(async () => {
-    if (!auth.currentUser) {
+    if (!hasActiveSession()) {
       try {
         const raw = localStorage.getItem(GUEST_WISHLIST_KEY);
         setWishlistIds(raw ? (JSON.parse(raw) as number[]) : []);
@@ -209,54 +209,74 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
-      setFirebaseUser(user);
-      if (user) {
-        // Merge any guest cart items into PostgreSQL cart on sign-in
-        const guestItems = readGuestCart();
-        if (guestItems.length > 0) {
-          for (const g of guestItems) {
-            try {
-              await authFetch('/api/cart/items', {
-                method: 'POST',
-                body: JSON.stringify({
-                  productId: g.product.id,
-                  size: g.size,
-                  color: g.color,
-                  quantity: g.quantity,
-                }),
-              });
-            } catch {
-              // skip individual item error
-            }
-          }
-          try {
-            localStorage.removeItem(GUEST_CART_KEY);
-          } catch {
-            // ignore
-          }
-        }
-        await Promise.all([refreshAccount(), refreshCart(), refreshWishlist()]);
-      } else {
-        setAccount(null);
-        setProfile(null);
-        setCart(computeGuestCart(readGuestCart()));
+  const hydrateAuthenticatedSession = useCallback(async () => {
+    const guestItems = readGuestCart();
+    if (guestItems.length > 0) {
+      for (const g of guestItems) {
         try {
-          const raw = localStorage.getItem(GUEST_WISHLIST_KEY);
-          setWishlistIds(raw ? (JSON.parse(raw) as number[]) : []);
+          await authFetch('/api/cart/items', {
+            method: 'POST',
+            body: JSON.stringify({
+              productId: g.product.id,
+              size: g.size,
+              color: g.color,
+              quantity: g.quantity,
+            }),
+          });
         } catch {
-          setWishlistIds([]);
+          // skip individual item error
         }
+      }
+      try {
+        localStorage.removeItem(GUEST_CART_KEY);
+      } catch {
+        // ignore
+      }
+    }
+    await Promise.all([refreshAccount(), refreshCart(), refreshWishlist()]);
+  }, [refreshAccount, refreshCart, refreshWishlist]);
+
+  const clearAuthenticatedState = useCallback(() => {
+    setAccount(null);
+    setProfile(null);
+    setCart(computeGuestCart(readGuestCart()));
+    try {
+      const raw = localStorage.getItem(GUEST_WISHLIST_KEY);
+      setWishlistIds(raw ? (JSON.parse(raw) as number[]) : []);
+    } catch {
+      setWishlistIds([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    const unsubscribeAuth = onAuthStateChanged(auth, async (user) => {
+      setFirebaseUser(user);
+      if (user || getOtpSessionToken()) {
+        await hydrateAuthenticatedSession();
+      } else {
+        clearAuthenticatedState();
       }
       setAuthLoading(false);
     });
-    return () => unsubscribe();
-  }, [refreshAccount, refreshCart, refreshWishlist]);
+
+    const unsubscribeOtp = subscribeOtpSession(async (token) => {
+      if (token) {
+        await hydrateAuthenticatedSession();
+      } else if (!auth.currentUser) {
+        clearAuthenticatedState();
+      }
+      setAuthLoading(false);
+    });
+
+    return () => {
+      unsubscribeAuth();
+      unsubscribeOtp();
+    };
+  }, [hydrateAuthenticatedSession, clearAuthenticatedState]);
 
   const addToCart = useCallback(
     async (product: Product, size: string, color: string, quantity = 1) => {
-      if (auth.currentUser) {
+      if (hasActiveSession()) {
         const res = await authFetch('/api/cart/items', {
           method: 'POST',
           body: JSON.stringify({ productId: product.id, size, color, quantity }),
@@ -285,7 +305,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const updateCartQuantity = useCallback(
     async (itemId: number, quantity: number) => {
-      if (auth.currentUser) {
+      if (hasActiveSession()) {
         const res = await authFetch(`/api/cart/items/${itemId}`, {
           method: 'PATCH',
           body: JSON.stringify({ quantity }),
@@ -304,7 +324,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   );
 
   const removeCartItem = useCallback(async (itemId: number) => {
-    if (auth.currentUser) {
+    if (hasActiveSession()) {
       const res = await authFetch(`/api/cart/items/${itemId}`, { method: 'DELETE' });
       if (res.ok) {
         setCart((await res.json()) as CartState);
@@ -317,7 +337,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const applyCoupon = useCallback(
     async (code: string): Promise<{ ok: boolean; error?: string }> => {
-      if (!auth.currentUser) {
+      if (!hasActiveSession()) {
         return { ok: false, error: 'Sign in to apply coupon codes to your order.' };
       }
       const res = await authFetch('/api/cart/coupon', {
@@ -337,7 +357,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const toggleWishlist = useCallback(
     async (product: Product) => {
-      if (auth.currentUser) {
+      if (hasActiveSession()) {
         const res = await authFetch(`/api/wishlist/${product.id}`, { method: 'POST' });
         if (res.ok) {
           const data = (await res.json()) as { saved: boolean };

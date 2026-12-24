@@ -7,6 +7,7 @@ import {
   reloadCurrentUser,
   resetPassword,
   sendVerificationEmail,
+  setOtpSessionToken,
   signInWithEmail,
   signInWithGoogle,
   signInWithOtpToken,
@@ -134,8 +135,9 @@ export function LoginPage() {
   const nextPath = getSafeNextPath(searchParams.get('next'));
   const { account, showToast } = useStore();
 
-  const [authTab, setAuthTab] = useState<'password' | 'otp'>('password');
+  const [authTab, setAuthTab] = useState<'password' | 'otp'>('otp');
   const [otpDeliveryConfigured, setOtpDeliveryConfigured] = useState<boolean | null>(null);
+  const [otpProvider, setOtpProvider] = useState<'gmail' | 'smtp' | 'resend' | 'none' | null>(null);
 
   // Shared / Password state
   const [email, setEmail] = useState('');
@@ -159,14 +161,17 @@ export function LoginPage() {
     let active = true;
     fetch('/api/auth/status')
       .then((r) => (r.ok ? r.json() : null))
-      .then((d: { otpEmailDeliveryConfigured?: boolean } | null) => {
+      .then((d: { otpEmailDeliveryConfigured?: boolean; otpProvider?: 'gmail' | 'smtp' | 'resend' | 'none' } | null) => {
         if (!active || !d) return;
         const configured = Boolean(d.otpEmailDeliveryConfigured);
         setOtpDeliveryConfigured(configured);
-        if (configured) setAuthTab('otp');
+        setOtpProvider(d.otpProvider ?? (configured ? 'resend' : 'none'));
       })
       .catch(() => {
-        if (active) setOtpDeliveryConfigured(false);
+        if (active) {
+          setOtpDeliveryConfigured(false);
+          setOtpProvider('none');
+        }
       });
     return () => {
       active = false;
@@ -211,8 +216,14 @@ export function LoginPage() {
         body: JSON.stringify({ email: email.trim(), code: otpCode.trim() }),
       });
       const data = await res.json();
-      if (!res.ok || !data.customToken) throw new Error(data.error ?? 'Invalid or expired OTP code.');
-      await signInWithOtpToken(data.customToken);
+      if (!res.ok) throw new Error(data.error ?? 'Invalid or expired OTP code.');
+      if (data.customToken) {
+        await signInWithOtpToken(data.customToken);
+      } else if (data.sessionToken) {
+        setOtpSessionToken(data.sessionToken);
+      } else {
+        throw new Error('Could not establish login session. Please try again.');
+      }
       showToast('Signed in securely with Email OTP.', 'success');
       navigate(nextPath, { replace: true });
     } catch (err) {
@@ -298,18 +309,6 @@ export function LoginPage() {
         <button
           type="button"
           onClick={() => {
-            setAuthTab('password');
-            setError('');
-          }}
-          className={`py-2.5 text-xs font-medium transition-colors cursor-pointer ${
-            authTab === 'password' ? 'bg-neutral-950 text-white' : 'bg-white text-neutral-700 hover:text-neutral-950'
-          }`}
-        >
-          Password Login
-        </button>
-        <button
-          type="button"
-          onClick={() => {
             setAuthTab('otp');
             setForgotOpen(false);
             setError('');
@@ -320,6 +319,18 @@ export function LoginPage() {
         >
           Email OTP Login
         </button>
+        <button
+          type="button"
+          onClick={() => {
+            setAuthTab('password');
+            setError('');
+          }}
+          className={`py-2.5 text-xs font-medium transition-colors cursor-pointer ${
+            authTab === 'password' ? 'bg-neutral-950 text-white' : 'bg-white text-neutral-700 hover:text-neutral-950'
+          }`}
+        >
+          Password Login
+        </button>
       </div>
 
       {authTab === 'otp' ? (
@@ -327,7 +338,12 @@ export function LoginPage() {
           <form onSubmit={handleRequestOtp} className="space-y-4">
             {otpDeliveryConfigured === false && (
               <div className="p-3 border border-neutral-300 bg-neutral-50 text-[11px] text-neutral-700 leading-relaxed">
-                Inbox email delivery is not configured yet (missing <span className="font-mono">RESEND_API_KEY</span>). Use <strong>Continue with Google</strong> or <strong>Password Login</strong> for immediate access.
+                To send real 6-digit OTPs to <strong>any email for free</strong>, add <span className="font-mono">GMAIL_USER</span> and <span className="font-mono">GMAIL_APP_PASSWORD</span> in <strong>Settings &gt; Secrets</strong>.
+              </div>
+            )}
+            {otpProvider === 'resend' && (
+              <div className="p-3 border border-neutral-300 bg-neutral-50 text-[11px] text-neutral-700 leading-relaxed">
+                Resend test mode only delivers to your own Resend account email. For free OTP delivery to any email (no domain needed), set <span className="font-mono">GMAIL_USER</span> &amp; <span className="font-mono">GMAIL_APP_PASSWORD</span>.
               </div>
             )}
             <div>
@@ -343,7 +359,7 @@ export function LoginPage() {
               />
             </div>
             <p className="text-[11px] text-neutral-500 leading-relaxed">
-              We will generate a one-time 6-digit login code valid for 10 minutes.
+              We will email a one-time 6-digit login code valid for 10 minutes.
             </p>
             <button
               type="submit"

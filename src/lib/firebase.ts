@@ -40,10 +40,41 @@ export const sendVerificationEmail = async () => {
     await sendEmailVerification(auth.currentUser);
   }
 };
-export const logOut = () => signOut(auth);
+// In-memory Bearer token for server-verified Email OTP sessions (never persisted to localStorage/sessionStorage).
+let otpSessionToken: string | null = null;
+const otpSessionListeners = new Set<(token: string | null) => void>();
+
+export function setOtpSessionToken(token: string | null): void {
+  otpSessionToken = token;
+  for (const listener of otpSessionListeners) {
+    listener(token);
+  }
+}
+
+export function getOtpSessionToken(): string | null {
+  return otpSessionToken;
+}
+
+export function subscribeOtpSession(listener: (token: string | null) => void): () => void {
+  otpSessionListeners.add(listener);
+  return () => {
+    otpSessionListeners.delete(listener);
+  };
+}
+
+export function hasActiveSession(): boolean {
+  return Boolean(auth.currentUser || otpSessionToken);
+}
+
+export const logOut = async () => {
+  setOtpSessionToken(null);
+  if (auth.currentUser) {
+    await signOut(auth);
+  }
+};
 
 export const reloadCurrentUser = async (): Promise<boolean> => {
-  if (!auth.currentUser) return false;
+  if (!auth.currentUser) return Boolean(otpSessionToken);
   await auth.currentUser.reload();
   return Boolean(auth.currentUser.emailVerified);
 };
@@ -90,6 +121,8 @@ export async function authFetch(input: string, init: RequestInit = {}): Promise<
   if (user) {
     const token = await user.getIdToken();
     headers.set('Authorization', `Bearer ${token}`);
+  } else if (otpSessionToken) {
+    headers.set('Authorization', `Bearer ${otpSessionToken}`);
   }
   if (typeof init.body === 'string' && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');

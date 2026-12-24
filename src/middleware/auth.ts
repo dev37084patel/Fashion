@@ -2,6 +2,7 @@ import type { Request, Response, NextFunction } from 'express';
 import type { DecodedIdToken } from 'firebase-admin/auth';
 import { eq } from 'drizzle-orm';
 import { adminAuth } from '../lib/firebase-admin.ts';
+import { verifyOtpSessionToken } from '../lib/otp-session.ts';
 import { db } from '../db/index.ts';
 import { users } from '../db/schema.ts';
 
@@ -91,6 +92,39 @@ export async function syncDbUser(decoded: DecodedIdToken) {
   }
 }
 
+async function resolveBearerUser(token: string): Promise<{
+  decoded: DecodedIdToken;
+  dbUser: NonNullable<AuthRequest['dbUser']>;
+} | null> {
+  if (token.startsWith('otp.')) {
+    const payload = verifyOtpSessionToken(token);
+    if (!payload) return null;
+    const [row] = await db.select().from(users).where(eq(users.id, payload.userId)).limit(1);
+    if (!row || row.email.toLowerCase() !== payload.email.toLowerCase()) return null;
+    const nextRole = row.email.toLowerCase() === INITIAL_ADMIN_EMAIL ? 'admin' : row.role;
+    const decoded = {
+      uid: row.uid,
+      email: row.email,
+      email_verified: true,
+      name: row.email.split('@')[0],
+    } as unknown as DecodedIdToken;
+    return {
+      decoded,
+      dbUser: {
+        id: row.id,
+        uid: row.uid,
+        email: row.email,
+        role: nextRole,
+        emailVerified: true,
+      },
+    };
+  }
+
+  const decoded = await adminAuth.verifyIdToken(token);
+  const dbUser = await syncDbUser(decoded);
+  return { decoded, dbUser };
+}
+
 export const requireAuth = async (
   req: AuthRequest,
   res: Response,
@@ -107,12 +141,16 @@ export const requireAuth = async (
     return;
   }
   try {
-    const decoded = await adminAuth.verifyIdToken(token);
-    req.user = decoded;
-    req.dbUser = await syncDbUser(decoded);
+    const resolved = await resolveBearerUser(token);
+    if (!resolved) {
+      res.status(401).json({ error: 'Session expired or invalid. Please sign in again.' });
+      return;
+    }
+    req.user = resolved.decoded;
+    req.dbUser = resolved.dbUser;
     next();
   } catch (error) {
-    console.error('Error verifying Firebase ID token:', error);
+    console.error('Error verifying session token:', error);
     res.status(401).json({ error: 'Session expired or invalid. Please sign in again.' });
   }
 };
@@ -127,9 +165,11 @@ export const optionalAuth = async (
     const token = authHeader.slice('Bearer '.length).trim();
     if (token) {
       try {
-        const decoded = await adminAuth.verifyIdToken(token);
-        req.user = decoded;
-        req.dbUser = await syncDbUser(decoded);
+        const resolved = await resolveBearerUser(token);
+        if (resolved) {
+          req.user = resolved.decoded;
+          req.dbUser = resolved.dbUser;
+        }
       } catch {
         // Ignore invalid optional tokens for public endpoints
       }
