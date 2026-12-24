@@ -7,6 +7,7 @@ import {
   addresses,
   cart,
   cartItems,
+  categories,
   coupons,
   notifications,
   orderItems,
@@ -502,10 +503,12 @@ commerceRouter.post('/notifications/read-all', requireAuth, async (req: AuthRequ
   }
 });
 
-// Orders & Multi-Method Payment Gateway (Stripe Checkout, Direct UPI / QR, Bank Transfer, COD)
+// Multi-Method Payment Gateway & Category-Wise Order Placement
+const ALLOWED_METHODS = ['cod', 'upi_direct', 'bank_transfer', 'stripe', 'razorpay', 'pay_on_delivery', 'no_payment'] as const;
+
 const createOrderSchema = z.object({
   idempotencyKey: z.string().trim().min(8).max(80),
-  paymentMethod: z.enum(['stripe', 'upi_direct', 'bank_transfer', 'cod']).default('upi_direct'),
+  paymentMethod: z.enum(ALLOWED_METHODS).optional().default('upi_direct'),
   shippingAddress: z.object({
     recipientName: z.string().trim().min(2).max(100),
     phone: z.string().trim().min(8).max(20),
@@ -518,40 +521,245 @@ const createOrderSchema = z.object({
   }),
 });
 
-function getPaymentGatewayConfig() {
-  const stripeSecret = process.env['STRIPE_SECRET_KEY']?.trim() || '';
-  const upiId = process.env['MERCHANT_UPI_ID']?.trim() || 'kala.atelier@upi';
-  const merchantName = process.env['MERCHANT_NAME']?.trim() || 'KALA Atelier';
+export async function enrichOrdersWithCategories(orderRows: Array<typeof orders.$inferSelect>) {
+  const allCategories = await db.select().from(categories).orderBy(categories.sortOrder);
+  const categoryById = new Map(allCategories.map((c) => [c.id, c]));
+
+  const breakdownMap = new Map<
+    string,
+    { slug: string; name: string; orderIds: Set<number>; unitsSold: number; revenueInr: number }
+  >();
+  for (const cat of allCategories) {
+    breakdownMap.set(cat.slug, {
+      slug: cat.slug,
+      name: cat.name,
+      orderIds: new Set<number>(),
+      unitsSold: 0,
+      revenueInr: 0,
+    });
+  }
+
+  if (orderRows.length === 0) {
+    return {
+      orders: [] as Array<
+        typeof orders.$inferSelect & {
+          items: Array<typeof orderItems.$inferSelect & { categorySlug: string; categoryName: string }>;
+          categorySlugs: string[];
+        }
+      >,
+      categoryBreakdown: allCategories.map((c) => ({
+        slug: c.slug,
+        name: c.name,
+        ordersCount: 0,
+        unitsSold: 0,
+        revenueInr: 0,
+      })),
+    };
+  }
+
+  const items = await db
+    .select()
+    .from(orderItems)
+    .where(inArray(orderItems.orderId, orderRows.map((o) => o.id)));
+
+  const productIds = Array.from(
+    new Set(items.map((it) => it.productId).filter((id): id is number => id !== null && id > 0)),
+  );
+  const productRows =
+    productIds.length > 0
+      ? await db.select({ id: products.id, categoryId: products.categoryId }).from(products).where(inArray(products.id, productIds))
+      : [];
+  const productCatMap = new Map(productRows.map((p) => [p.id, categoryById.get(p.categoryId) ?? null]));
+
+  const orderStatusMap = new Map(orderRows.map((o) => [o.id, o.status]));
+  const itemsByOrder = new Map<
+    number,
+    Array<typeof orderItems.$inferSelect & { categorySlug: string; categoryName: string }>
+  >();
+
+  for (const item of items) {
+    const cat = item.productId ? productCatMap.get(item.productId) ?? null : null;
+    const slug = cat?.slug ?? 'other';
+    const name = cat?.name ?? 'General';
+    const enrichedItem = { ...item, categorySlug: slug, categoryName: name };
+    const arr = itemsByOrder.get(item.orderId) ?? [];
+    arr.push(enrichedItem);
+    itemsByOrder.set(item.orderId, arr);
+
+    const status = orderStatusMap.get(item.orderId);
+    if (status !== 'cancelled' && status !== 'failed') {
+      const bucket = breakdownMap.get(slug) ?? {
+        slug,
+        name,
+        orderIds: new Set<number>(),
+        unitsSold: 0,
+        revenueInr: 0,
+      };
+      bucket.orderIds.add(item.orderId);
+      bucket.unitsSold += item.quantity;
+      bucket.revenueInr += item.lineTotalInr;
+      breakdownMap.set(slug, bucket);
+    }
+  }
+
+  const enrichedOrders = orderRows.map((o) => {
+    const enrichedItems = itemsByOrder.get(o.id) ?? [];
+    const categorySlugs = Array.from(new Set(enrichedItems.map((it) => it.categorySlug)));
+    return {
+      ...o,
+      items: enrichedItems,
+      categorySlugs,
+    };
+  });
+
+  const categoryBreakdown = Array.from(breakdownMap.values()).map((b) => ({
+    slug: b.slug,
+    name: b.name,
+    ordersCount: b.orderIds.size,
+    unitsSold: b.unitsSold,
+    revenueInr: b.revenueInr,
+  }));
+
+  return { orders: enrichedOrders, categoryBreakdown };
+}
+
+function getGatewayFlags() {
+  const stripeKey = process.env.STRIPE_SECRET_KEY?.trim() || '';
+  const razorpayKeyId = process.env.RAZORPAY_KEY_ID?.trim() || '';
+  const razorpayKeySecret = process.env.RAZORPAY_KEY_SECRET?.trim() || '';
+  const merchantUpiId = process.env.MERCHANT_UPI_ID?.trim() || '';
+  const merchantName = process.env.MERCHANT_NAME?.trim() || 'KALA Fashion House';
   return {
-    stripeConfigured: Boolean(stripeSecret && stripeSecret.startsWith('sk_')),
-    stripeSecret,
-    upiId,
+    stripeConfigured: stripeKey.startsWith('sk_'),
+    razorpayConfigured: Boolean(razorpayKeyId && razorpayKeySecret),
+    razorpayKeyId: razorpayKeyId && razorpayKeySecret ? razorpayKeyId : null,
+    upiConfigured: Boolean(merchantUpiId),
+    merchantUpiId: merchantUpiId || null,
     merchantName,
-    bankDetails: {
-      accountName: merchantName,
-      bankName: 'HDFC Bank — Mumbai Fort Branch',
-      accountNumber: 'Configure MERCHANT_BANK_DETAILS in Settings',
-      ifsc: 'HDFC0000060',
-    },
   };
 }
 
+function getOrigin(req: Request) {
+  const appUrl = process.env.APP_URL?.trim();
+  if (appUrl && /^https?:\/\//i.test(appUrl)) return appUrl.replace(/\/$/, '');
+  const proto = (req.headers['x-forwarded-proto'] as string) || req.protocol || 'http';
+  const host = req.get('host') || 'localhost:3000';
+  return `${proto}://${host}`;
+}
+
 commerceRouter.get('/payments/config', (_req, res) => {
-  const cfg = getPaymentGatewayConfig();
+  const flags = getGatewayFlags();
   res.json({
-    methods: [
-      { id: 'cod', label: 'Cash on Delivery', enabled: true, instant: true },
-      { id: 'upi_direct', label: 'UPI / QR Transfer', enabled: true, instant: false },
-      { id: 'bank_transfer', label: 'Bank Transfer (NEFT / IMPS)', enabled: true, instant: false },
-      { id: 'stripe', label: 'Stripe Cards & Wallets', enabled: cfg.stripeConfigured, instant: true },
-    ],
-    stripeConfigured: cfg.stripeConfigured,
-    upiId: cfg.upiId,
-    merchantName: cfg.merchantName,
-    bankDetails: cfg.bankDetails,
+    onlinePaymentEnabled: true,
     currency: 'INR',
+    ...flags,
+    methods: [
+      {
+        id: 'upi_direct',
+        label: 'Direct UPI / QR Transfer',
+        description: 'Pay from any UPI app (GPay, PhonePe, Paytm) and submit your 12-digit UTR for verification.',
+        available: true,
+        instant: false,
+      },
+      {
+        id: 'bank_transfer',
+        label: 'Bank Transfer (NEFT / IMPS)',
+        description: 'Transfer directly to our merchant account and share the transaction reference number.',
+        available: true,
+        instant: false,
+      },
+      {
+        id: 'cod',
+        label: 'Cash on Delivery (COD)',
+        description: 'Confirm your order now and pay in cash or UPI upon doorstep delivery.',
+        available: true,
+        instant: true,
+      },
+      {
+        id: 'stripe',
+        label: 'Stripe Checkout (Cards & Global)',
+        description: 'Visa, Mastercard, Amex & international cards processed securely via Stripe.',
+        available: flags.stripeConfigured,
+        instant: true,
+      },
+      {
+        id: 'razorpay',
+        label: 'Razorpay (UPI, Cards & Netbanking)',
+        description: 'Server-verified Razorpay checkout for Indian cards, UPI, wallets & netbanking.',
+        available: flags.razorpayConfigured,
+        instant: true,
+      },
+    ],
   });
 });
+
+async function createStripeCheckoutSession(params: {
+  orderNumber: string;
+  totalInr: number;
+  customerEmail: string;
+  origin: string;
+}) {
+  const secretKey = process.env.STRIPE_SECRET_KEY?.trim();
+  if (!secretKey || !secretKey.startsWith('sk_')) return null;
+
+  const body = new URLSearchParams({
+    mode: 'payment',
+    success_url: `${params.origin}/order-success/${params.orderNumber}?session_id={CHECKOUT_SESSION_ID}`,
+    cancel_url: `${params.origin}/payment/${params.orderNumber}?cancelled=1`,
+    customer_email: params.customerEmail,
+    client_reference_id: params.orderNumber,
+    'line_items[0][quantity]': '1',
+    'line_items[0][price_data][currency]': 'inr',
+    'line_items[0][price_data][unit_amount]': String(Math.round(params.totalInr * 100)),
+    'line_items[0][price_data][product_data][name]': `KALA Order ${params.orderNumber}`,
+    'metadata[orderNumber]': params.orderNumber,
+  });
+
+  const resp = await fetch('https://api.stripe.com/v1/checkout/sessions', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${secretKey}`,
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body: body.toString(),
+  });
+  const data = (await resp.json()) as { id?: string; url?: string; error?: { message?: string } };
+  if (!resp.ok || !data.id || !data.url) {
+    throw new Error(data.error?.message || 'Unable to start Stripe Checkout session.');
+  }
+  return { sessionId: data.id, checkoutUrl: data.url };
+}
+
+async function createRazorpayOrder(params: { orderNumber: string; totalInr: number }) {
+  const keyId = process.env.RAZORPAY_KEY_ID?.trim();
+  const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
+  if (!keyId || !keySecret) return null;
+
+  const auth = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
+  const resp = await fetch('https://api.razorpay.com/v1/orders', {
+    method: 'POST',
+    headers: {
+      Authorization: `Basic ${auth}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      amount: Math.round(params.totalInr * 100),
+      currency: 'INR',
+      receipt: params.orderNumber,
+      notes: { orderNumber: params.orderNumber },
+    }),
+  });
+  const data = (await resp.json()) as { id?: string; amount?: number; currency?: string; error?: { description?: string } };
+  if (!resp.ok || !data.id) {
+    throw new Error(data.error?.description || 'Unable to create Razorpay order.');
+  }
+  return {
+    keyId,
+    razorpayOrderId: data.id,
+    amountPaise: data.amount ?? Math.round(params.totalInr * 100),
+    currency: data.currency ?? 'INR',
+  };
+}
 
 commerceRouter.post('/orders/create', requireAuth, async (req: AuthRequest, res) => {
   try {
@@ -562,7 +770,9 @@ commerceRouter.post('/orders/create', requireAuth, async (req: AuthRequest, res)
     }
 
     const dbUser = req.dbUser!;
-    const cfg = getPaymentGatewayConfig();
+    const rawMethod = parsed.data.paymentMethod;
+    const method = rawMethod === 'pay_on_delivery' || rawMethod === 'no_payment' ? 'cod' : rawMethod;
+    const flags = getGatewayFlags();
 
     const existingOrder = await db
       .select()
@@ -575,13 +785,20 @@ commerceRouter.post('/orders/create', requireAuth, async (req: AuthRequest, res)
         .from(payments)
         .where(eq(payments.orderId, existingOrder[0].id))
         .limit(1);
-      res.json({
-        order: existingOrder[0],
-        payment: existingPayment ?? null,
-        stripeConfigured: cfg.stripeConfigured,
-        upiLink: `upi://pay?pa=${encodeURIComponent(cfg.upiId)}&pn=${encodeURIComponent(cfg.merchantName)}&am=${existingOrder[0].totalInr}&cu=INR&tn=${encodeURIComponent(existingOrder[0].orderNumber)}`,
-        upiId: cfg.upiId,
-        merchantName: cfg.merchantName,
+      res.json({ order: existingOrder[0], payment: existingPayment ?? null });
+      return;
+    }
+
+    if (method === 'stripe' && !flags.stripeConfigured) {
+      res.status(503).json({
+        error: 'Stripe Checkout is not configured yet. Please add STRIPE_SECRET_KEY in Secrets or choose Direct UPI, Bank Transfer, or COD.',
+      });
+      return;
+    }
+
+    if (method === 'razorpay' && !flags.razorpayConfigured) {
+      res.status(503).json({
+        error: 'Razorpay is not configured yet. Please add RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in Secrets or choose Direct UPI, Bank Transfer, or COD.',
       });
       return;
     }
@@ -589,16 +806,6 @@ commerceRouter.post('/orders/create', requireAuth, async (req: AuthRequest, res)
     const snapshot = await buildCartResponse(dbUser.id);
     if (snapshot.items.length === 0) {
       res.status(400).json({ error: 'Your shopping bag is empty.' });
-      return;
-    }
-
-    const isCod = parsed.data.paymentMethod === 'cod';
-    const isStripe = parsed.data.paymentMethod === 'stripe';
-
-    if (isStripe && !cfg.stripeConfigured) {
-      res.status(503).json({
-        error: 'Stripe card checkout requires STRIPE_SECRET_KEY in Settings > Secrets. Please choose UPI / QR Transfer, Bank Transfer, or Cash on Delivery.',
-      });
       return;
     }
 
@@ -610,19 +817,32 @@ commerceRouter.post('/orders/create', requireAuth, async (req: AuthRequest, res)
       year: 'numeric',
     });
 
+    const initialOrderStatus = method === 'cod' ? 'confirmed' : 'pending_payment';
+    const initialPaymentStatus = method === 'cod' ? 'cod_pending' : 'created';
+    const paymentMethodLabel =
+      method === 'cod'
+        ? 'Cash on Delivery'
+        : method === 'upi_direct'
+        ? 'Direct UPI / QR Transfer'
+        : method === 'bank_transfer'
+        ? 'Bank Transfer (NEFT / IMPS)'
+        : method === 'stripe'
+        ? 'Stripe Checkout'
+        : 'Razorpay';
+
     const [createdOrder] = await db
       .insert(orders)
       .values({
         orderNumber,
         userId: dbUser.id,
         idempotencyKey: parsed.data.idempotencyKey,
-        status: isCod ? 'confirmed' : 'pending_payment',
+        status: initialOrderStatus,
         subtotalInr: snapshot.subtotalInr,
         discountInr: snapshot.discountInr,
         shippingInr: snapshot.shippingInr,
         totalInr: snapshot.totalInr,
         couponCode: snapshot.coupon?.code ?? null,
-        paymentMethod: parsed.data.paymentMethod,
+        paymentMethod: method,
         shippingAddress: parsed.data.shippingAddress,
         trackingNumber,
         estimatedDelivery: estDate,
@@ -644,193 +864,116 @@ commerceRouter.post('/orders/create', requireAuth, async (req: AuthRequest, res)
       });
     }
 
-    let stripeCheckoutUrl: string | null = null;
-    let gatewayOrderId: string | null = null;
+    let stripeSession: { sessionId: string; checkoutUrl: string } | null = null;
+    let razorpayOrder: { keyId: string; razorpayOrderId: string; amountPaise: number; currency: string } | null = null;
 
-    if (isStripe && cfg.stripeConfigured) {
-      const origin = process.env['APP_URL'] || `${req.protocol}://${req.get('host')}`;
-      const params = new URLSearchParams();
-      params.append('mode', 'payment');
-      params.append('success_url', `${origin}/payment?stripe_session_id={CHECKOUT_SESSION_ID}&order=${encodeURIComponent(createdOrder.orderNumber)}`);
-      params.append('cancel_url', `${origin}/checkout`);
-      params.append('client_reference_id', String(createdOrder.id));
-      params.append('customer_email', dbUser.email);
-      params.append('line_items[0][price_data][currency]', 'inr');
-      params.append('line_items[0][price_data][unit_amount]', String(createdOrder.totalInr * 100));
-      params.append('line_items[0][price_data][product_data][name]', `KALA Atelier Order ${createdOrder.orderNumber}`);
-      params.append('line_items[0][quantity]', '1');
-
-      const stripeRes = await fetch('https://api.stripe.com/v1/checkout/sessions', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${cfg.stripeSecret}`,
-          'Content-Type': 'application/x-www-form-urlencoded',
-        },
-        body: params.toString(),
+    if (method === 'stripe') {
+      stripeSession = await createStripeCheckoutSession({
+        orderNumber,
+        totalInr: createdOrder.totalInr,
+        customerEmail: dbUser.email,
+        origin: getOrigin(req),
       });
-      if (!stripeRes.ok) {
-        const errBody = await stripeRes.text();
-        console.error('Stripe session creation failed:', errBody);
-        await db.update(orders).set({ status: 'failed' }).where(eq(orders.id, createdOrder.id));
-        res.status(502).json({ error: 'Stripe Checkout could not be created. Check STRIPE_SECRET_KEY in Settings > Secrets.' });
-        return;
-      }
-      const session = (await stripeRes.json()) as { id: string; url?: string };
-      gatewayOrderId = session.id;
-      stripeCheckoutUrl = session.url ?? null;
+    } else if (method === 'razorpay') {
+      razorpayOrder = await createRazorpayOrder({
+        orderNumber,
+        totalInr: createdOrder.totalInr,
+      });
     }
 
     const [createdPayment] = await db
       .insert(payments)
       .values({
         orderId: createdOrder.id,
-        gateway: parsed.data.paymentMethod,
-        gatewayOrderId,
+        gateway: method,
+        gatewayOrderId: stripeSession?.sessionId ?? razorpayOrder?.razorpayOrderId ?? null,
         amountInr: createdOrder.totalInr,
         currency: 'INR',
-        status: isCod ? 'pending_cod' : 'created',
-        method: parsed.data.paymentMethod,
+        status: initialPaymentStatus,
+        method: paymentMethodLabel,
       })
       .returning();
 
-    if (isCod) {
-      await db.delete(cartItems).where(eq(cartItems.cartId, snapshot.cartId));
-      await db.update(cart).set({ couponCode: null }).where(eq(cart.id, snapshot.cartId));
-      await db.insert(notifications).values({
-        userId: dbUser.id,
-        title: `Order ${createdOrder.orderNumber} confirmed`,
-        message: `Cash on Delivery order for ₹${createdOrder.totalInr.toLocaleString('en-IN')} is confirmed and preparing dispatch.`,
-        category: 'order',
-        linkPath: `/track-order/${createdOrder.orderNumber}`,
-      });
-    }
+    await db.delete(cartItems).where(eq(cartItems.cartId, snapshot.cartId));
+    await db.update(cart).set({ couponCode: null }).where(eq(cart.id, snapshot.cartId));
 
-    const upiLink = `upi://pay?pa=${encodeURIComponent(cfg.upiId)}&pn=${encodeURIComponent(cfg.merchantName)}&am=${createdOrder.totalInr}&cu=INR&tn=${encodeURIComponent(createdOrder.orderNumber)}`;
+    await db.insert(notifications).values({
+      userId: dbUser.id,
+      title:
+        method === 'cod'
+          ? `Order ${createdOrder.orderNumber} confirmed`
+          : `Order ${createdOrder.orderNumber} awaiting payment`,
+      message:
+        method === 'cod'
+          ? `Confirmed for ₹${createdOrder.totalInr.toLocaleString('en-IN')} with Cash on Delivery.`
+          : `Complete ${paymentMethodLabel} for ₹${createdOrder.totalInr.toLocaleString('en-IN')} to confirm dispatch.`,
+      category: 'order',
+      linkPath: method === 'cod' ? `/track-order/${createdOrder.orderNumber}` : `/payment/${createdOrder.orderNumber}`,
+    });
 
     res.status(201).json({
       order: createdOrder,
       payment: createdPayment,
-      stripeCheckoutUrl,
-      stripeConfigured: cfg.stripeConfigured,
-      upiLink,
-      upiId: cfg.upiId,
-      merchantName: cfg.merchantName,
-      bankDetails: cfg.bankDetails,
+      stripeCheckoutUrl: stripeSession?.checkoutUrl ?? null,
+      razorpayOrder,
+      upiDetails:
+        method === 'upi_direct'
+          ? {
+              upiId: flags.merchantUpiId,
+              merchantName: flags.merchantName,
+              amountInr: createdOrder.totalInr,
+              note: createdOrder.orderNumber,
+            }
+          : null,
     });
   } catch (error) {
     console.error('Create order failed:', error);
-    res.status(500).json({ error: 'Could not create order.' });
+    const msg = error instanceof Error ? error.message : 'Could not place order.';
+    res.status(500).json({ error: msg });
   }
 });
 
-// Submit customer UTR / transaction reference for Direct UPI or Bank Transfer
-const submitReferenceSchema = z.object({
-  orderId: z.number().int().positive(),
-  referenceId: z.string().trim().min(6).max(80),
-  payerNote: z.string().trim().max(120).optional().default(''),
-});
-
-commerceRouter.post('/payments/submit-reference', requireAuth, async (req: AuthRequest, res) => {
-  try {
-    const parsed = submitReferenceSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: 'Enter a valid 6+ character UPI UTR or bank reference number.' });
-      return;
-    }
-    const dbUser = req.dbUser!;
-    const [order] = await db
-      .select()
-      .from(orders)
-      .where(and(eq(orders.id, parsed.data.orderId), eq(orders.userId, dbUser.id)))
-      .limit(1);
-    if (!order) {
-      res.status(404).json({ error: 'Order not found.' });
-      return;
-    }
-    const [payment] = await db
-      .select()
-      .from(payments)
-      .where(eq(payments.orderId, order.id))
-      .limit(1);
-    if (!payment) {
-      res.status(404).json({ error: 'Payment record not found.' });
-      return;
-    }
-
-    await db
-      .update(payments)
-      .set({
-        gatewayPaymentId: parsed.data.referenceId,
-        status: 'pending_verification',
-        method: parsed.data.payerNote ? `${payment.gateway} (${parsed.data.payerNote})` : payment.gateway,
-      })
-      .where(eq(payments.id, payment.id));
-
-    await db
-      .update(orders)
-      .set({ status: 'pending_payment', updatedAt: new Date() })
-      .where(eq(orders.id, order.id));
-
-    const userCart = await getOrCreateCart(dbUser.id);
-    await db.delete(cartItems).where(eq(cartItems.cartId, userCart.id));
-    await db.update(cart).set({ couponCode: null }).where(eq(cart.id, userCart.id));
-
-    await db.insert(notifications).values({
-      userId: dbUser.id,
-      title: `Payment reference submitted for ${order.orderNumber}`,
-      message: `Reference ${parsed.data.referenceId} is queued for verification by our accounts desk.`,
-      category: 'order',
-      linkPath: `/track-order/${order.orderNumber}`,
-    });
-
-    res.json({ submitted: true, orderNumber: order.orderNumber, status: 'pending_verification' });
-  } catch (error) {
-    console.error('Submit reference error:', error);
-    res.status(500).json({ error: 'Could not submit payment reference.' });
-  }
-});
-
-// Verify Stripe Checkout Session callback strictly server-side
+// Verify Stripe Checkout Session server-side
 commerceRouter.post('/payments/verify-stripe', requireAuth, async (req: AuthRequest, res) => {
   try {
-    const sessionId = typeof req.body?.sessionId === 'string' ? req.body.sessionId.trim() : '';
     const orderNumber = typeof req.body?.orderNumber === 'string' ? req.body.orderNumber.trim() : '';
-    if (!sessionId || !orderNumber) {
-      res.status(400).json({ error: 'Missing Stripe session or order reference.' });
+    const sessionId = typeof req.body?.sessionId === 'string' ? req.body.sessionId.trim() : '';
+    const secretKey = process.env.STRIPE_SECRET_KEY?.trim();
+    if (!orderNumber || !sessionId || !secretKey?.startsWith('sk_')) {
+      res.status(400).json({ error: 'Stripe verification parameters missing or unavailable.' });
       return;
     }
-    const cfg = getPaymentGatewayConfig();
-    if (!cfg.stripeConfigured) {
-      res.status(503).json({ error: 'Stripe is not configured on the server.' });
-      return;
-    }
-    const dbUser = req.dbUser!;
+
     const [order] = await db
       .select()
       .from(orders)
-      .where(and(eq(orders.orderNumber, orderNumber), eq(orders.userId, dbUser.id)))
+      .where(and(eq(orders.orderNumber, orderNumber), eq(orders.userId, req.dbUser!.id)))
       .limit(1);
     if (!order) {
       res.status(404).json({ error: 'Order not found.' });
       return;
     }
-    const stripeRes = await fetch(`https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(sessionId)}`, {
-      headers: { Authorization: `Bearer ${cfg.stripeSecret}` },
+
+    const resp = await fetch(`https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(sessionId)}`, {
+      headers: { Authorization: `Bearer ${secretKey}` },
     });
-    if (!stripeRes.ok) {
-      res.status(400).json({ error: 'Could not verify Stripe session.' });
+    const session = (await resp.json()) as {
+      id?: string;
+      payment_status?: string;
+      payment_intent?: string;
+      metadata?: { orderNumber?: string };
+    };
+
+    if (!resp.ok || session.payment_status !== 'paid' || session.metadata?.orderNumber !== orderNumber) {
+      res.status(400).json({ error: 'Stripe payment has not completed yet.' });
       return;
     }
-    const session = (await stripeRes.json()) as { payment_status?: string; payment_intent?: string };
-    if (session.payment_status !== 'paid') {
-      res.status(400).json({ error: 'Payment has not completed yet.' });
-      return;
-    }
+
     await db
       .update(payments)
       .set({
-        status: 'verified',
-        gatewayPaymentId: session.payment_intent ?? sessionId,
+        status: 'captured',
+        gatewayPaymentId: session.payment_intent ?? session.id ?? sessionId,
         verifiedAt: new Date(),
       })
       .where(eq(payments.orderId, order.id));
@@ -839,41 +982,159 @@ commerceRouter.post('/payments/verify-stripe', requireAuth, async (req: AuthRequ
       .set({ status: 'confirmed', updatedAt: new Date() })
       .where(eq(orders.id, order.id));
 
-    const userCart = await getOrCreateCart(dbUser.id);
-    await db.delete(cartItems).where(eq(cartItems.cartId, userCart.id));
-    await db.update(cart).set({ couponCode: null }).where(eq(cart.id, userCart.id));
+    await db.insert(notifications).values({
+      userId: order.userId,
+      title: `Payment verified for ${order.orderNumber}`,
+      message: `Your Stripe payment of ₹${order.totalInr.toLocaleString('en-IN')} succeeded. Order confirmed.`,
+      category: 'payment',
+      linkPath: `/track-order/${order.orderNumber}`,
+    });
 
     res.json({ verified: true, orderNumber: order.orderNumber });
   } catch (error) {
-    console.error('Stripe verify error:', error);
-    res.status(500).json({ error: 'Stripe verification failed.' });
+    console.error('Stripe verify failed:', error);
+    res.status(500).json({ error: 'Unable to verify Stripe payment.' });
+  }
+});
+
+// Verify Razorpay Payment HMAC SHA-256 signature server-side
+const razorpayVerifySchema = z.object({
+  orderNumber: z.string().trim().min(4).max(60),
+  razorpayOrderId: z.string().trim().min(4).max(120),
+  razorpayPaymentId: z.string().trim().min(4).max(120),
+  razorpaySignature: z.string().trim().min(10).max(200),
+});
+
+commerceRouter.post('/payments/verify-razorpay', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const parsed = razorpayVerifySchema.safeParse(req.body);
+    const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
+    if (!parsed.success || !keySecret) {
+      res.status(400).json({ error: 'Invalid Razorpay verification payload.' });
+      return;
+    }
+
+    const [order] = await db
+      .select()
+      .from(orders)
+      .where(and(eq(orders.orderNumber, parsed.data.orderNumber), eq(orders.userId, req.dbUser!.id)))
+      .limit(1);
+    if (!order) {
+      res.status(404).json({ error: 'Order not found.' });
+      return;
+    }
+
+    const expected = crypto
+      .createHmac('sha256', keySecret)
+      .update(`${parsed.data.razorpayOrderId}|${parsed.data.razorpayPaymentId}`)
+      .digest('hex');
+
+    const expBuf = Buffer.from(expected, 'utf8');
+    const sigBuf = Buffer.from(parsed.data.razorpaySignature, 'utf8');
+    if (expBuf.length !== sigBuf.length || !crypto.timingSafeEqual(expBuf, sigBuf)) {
+      res.status(400).json({ error: 'Razorpay signature verification failed.' });
+      return;
+    }
+
+    await db
+      .update(payments)
+      .set({
+        status: 'captured',
+        gatewayOrderId: parsed.data.razorpayOrderId,
+        gatewayPaymentId: parsed.data.razorpayPaymentId,
+        verifiedAt: new Date(),
+      })
+      .where(eq(payments.orderId, order.id));
+    await db
+      .update(orders)
+      .set({ status: 'confirmed', updatedAt: new Date() })
+      .where(eq(orders.id, order.id));
+
+    await db.insert(notifications).values({
+      userId: order.userId,
+      title: `Payment verified for ${order.orderNumber}`,
+      message: `Your Razorpay payment of ₹${order.totalInr.toLocaleString('en-IN')} succeeded. Order confirmed.`,
+      category: 'payment',
+      linkPath: `/track-order/${order.orderNumber}`,
+    });
+
+    res.json({ verified: true, orderNumber: order.orderNumber });
+  } catch (error) {
+    console.error('Razorpay verify failed:', error);
+    res.status(500).json({ error: 'Unable to verify Razorpay payment.' });
+  }
+});
+
+// Submit Direct UPI UTR or Bank Transfer Reference for honest Admin Verification
+const referenceSchema = z.object({
+  orderNumber: z.string().trim().min(4).max(60),
+  referenceNumber: z.string().trim().min(6).max(64),
+  method: z.enum(['upi_direct', 'bank_transfer']).default('upi_direct'),
+});
+
+commerceRouter.post('/payments/submit-reference', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const parsed = referenceSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Enter a valid 6–64 character UTR or transaction reference number.' });
+      return;
+    }
+
+    const [order] = await db
+      .select()
+      .from(orders)
+      .where(and(eq(orders.orderNumber, parsed.data.orderNumber), eq(orders.userId, req.dbUser!.id)))
+      .limit(1);
+    if (!order) {
+      res.status(404).json({ error: 'Order not found.' });
+      return;
+    }
+
+    await db
+      .update(payments)
+      .set({
+        gateway: parsed.data.method,
+        method: parsed.data.method === 'upi_direct' ? 'Direct UPI / QR Transfer' : 'Bank Transfer (NEFT / IMPS)',
+        gatewayPaymentId: parsed.data.referenceNumber.toUpperCase(),
+        status: 'pending_verification',
+      })
+      .where(eq(payments.orderId, order.id));
+
+    await db.insert(notifications).values({
+      userId: order.userId,
+      title: `Reference submitted for ${order.orderNumber}`,
+      message: `We received reference ${parsed.data.referenceNumber.toUpperCase()}. Our team will verify and confirm shortly.`,
+      category: 'payment',
+      linkPath: `/orders`,
+    });
+
+    res.json({
+      submitted: true,
+      status: 'pending_verification',
+      referenceNumber: parsed.data.referenceNumber.toUpperCase(),
+    });
+  } catch (error) {
+    console.error('Submit payment reference failed:', error);
+    res.status(500).json({ error: 'Could not submit payment reference.' });
   }
 });
 
 commerceRouter.get('/orders', requireAuth, async (req: AuthRequest, res) => {
   try {
+    const categoryFilter = typeof req.query.category === 'string' ? req.query.category.trim().toLowerCase() : 'all';
     const userOrders = await db
       .select()
       .from(orders)
       .where(eq(orders.userId, req.dbUser!.id))
       .orderBy(desc(orders.createdAt));
-    if (userOrders.length === 0) {
-      res.json({ orders: [] });
-      return;
-    }
-    const items = await db
-      .select()
-      .from(orderItems)
-      .where(inArray(orderItems.orderId, userOrders.map((o) => o.id)));
-    const itemMap = new Map<number, Array<typeof orderItems.$inferSelect>>();
-    for (const item of items) {
-      const arr = itemMap.get(item.orderId) ?? [];
-      arr.push(item);
-      itemMap.set(item.orderId, arr);
-    }
-    res.json({
-      orders: userOrders.map((o) => ({ ...o, items: itemMap.get(o.id) ?? [] })),
-    });
+
+    const { orders: enriched, categoryBreakdown } = await enrichOrdersWithCategories(userOrders);
+    const filtered =
+      categoryFilter && categoryFilter !== 'all'
+        ? enriched.filter((o) => o.categorySlugs.includes(categoryFilter))
+        : enriched;
+
+    res.json({ orders: filtered, categoryBreakdown });
   } catch (error) {
     console.error('Orders fetch failed:', error);
     res.status(500).json({ error: 'Could not load orders.' });
@@ -891,11 +1152,11 @@ commerceRouter.get('/orders/:orderNumber', requireAuth, async (req: AuthRequest,
       res.status(404).json({ error: 'Order not found.' });
       return;
     }
-    const [items, paymentRows] = await Promise.all([
-      db.select().from(orderItems).where(eq(orderItems.orderId, order.id)),
+    const [{ orders: enriched }, paymentRows] = await Promise.all([
+      enrichOrdersWithCategories([order]),
       db.select().from(payments).where(eq(payments.orderId, order.id)),
     ]);
-    res.json({ order: { ...order, items, payment: paymentRows[0] ?? null } });
+    res.json({ order: { ...enriched[0], payment: paymentRows[0] ?? null } });
   } catch (error) {
     console.error('Order lookup failed:', error);
     res.status(500).json({ error: 'Could not load order.' });

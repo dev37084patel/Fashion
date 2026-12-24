@@ -58,6 +58,39 @@ export const categories = pgTable('categories', {
   sortOrder: integer('sort_order').notNull().default(0),
 });
 
+export const subcategories = pgTable(
+  'subcategories',
+  {
+    id: serial('id').primaryKey(),
+    categoryId: integer('category_id')
+      .references(() => categories.id, { onDelete: 'cascade' })
+      .notNull(),
+    slug: text('slug').notNull(),
+    name: text('name').notNull(),
+    description: text('description').default(''),
+    sortOrder: integer('sort_order').notNull().default(0),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('subcategories_category_slug_idx').on(table.categoryId, table.slug),
+    index('subcategories_category_idx').on(table.categoryId),
+  ],
+);
+
+export const emailOtps = pgTable(
+  'email_otps',
+  {
+    id: serial('id').primaryKey(),
+    email: text('email').notNull(),
+    codeHash: text('code_hash').notNull(),
+    expiresAt: timestamp('expires_at').notNull(),
+    attempts: integer('attempts').notNull().default(0),
+    consumedAt: timestamp('consumed_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [index('email_otps_email_idx').on(table.email)],
+);
+
 export const products = pgTable(
   'products',
   {

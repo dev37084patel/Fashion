@@ -37,13 +37,26 @@ export interface Product {
   primaryImage: ProductImage | null;
 }
 
+export interface Subcategory {
+  id: number;
+  categoryId: number;
+  slug: string;
+  name: string;
+  description: string | null;
+  sortOrder: number;
+  productCount?: number;
+}
+
 export interface Category {
   id: number;
   slug: string;
   name: string;
   description: string | null;
-  heroImageUrl: string | null;
+  heroImageUrl?: string | null;
+  heroImage?: string | null;
   sortOrder: number;
+  productCount?: number;
+  subcategories?: Subcategory[];
 }
 
 export interface CartItem {
@@ -141,6 +154,16 @@ export interface OrderItemRecord {
   unitPriceInr: number;
   quantity: number;
   lineTotalInr: number;
+  categorySlug?: string;
+  categoryName?: string;
+}
+
+export interface CategoryOrderBreakdown {
+  slug: string;
+  name: string;
+  ordersCount: number;
+  unitsSold: number;
+  revenueInr: number;
 }
 
 export interface OrderRecord {
@@ -167,6 +190,7 @@ export interface OrderRecord {
   estimatedDelivery: string | null;
   createdAt: string;
   items?: OrderItemRecord[];
+  categorySlugs?: string[];
   payment?: {
     status: string;
     gateway: string;

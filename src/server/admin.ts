@@ -11,10 +11,12 @@ import {
   payments,
   productImages,
   products,
+  subcategories,
   users,
 } from '../db/schema.ts';
 import { requireAdmin } from '../middleware/auth.ts';
 import { hydrateProducts } from './catalog.ts';
+import { enrichOrdersWithCategories } from './commerce.ts';
 
 export const adminRouter = Router();
 
@@ -22,13 +24,12 @@ adminRouter.use(requireAdmin);
 
 adminRouter.get('/dashboard', async (_req, res) => {
   try {
-    const [orderRows, userCountRes, productRows, couponRows, bannerRows, paymentRows] = await Promise.all([
-      db.select().from(orders).orderBy(desc(orders.createdAt)).limit(100),
+    const [orderRows, userCountRes, productRows, couponRows, bannerRows] = await Promise.all([
+      db.select().from(orders).orderBy(desc(orders.createdAt)).limit(200),
       db.select({ count: sql<number>`COUNT(*)::int` }).from(users),
       db.select().from(products).orderBy(products.stockQuantity),
       db.select().from(coupons).orderBy(desc(coupons.createdAt)),
       db.select().from(banners).orderBy(banners.sortOrder),
-      db.select().from(payments).where(eq(payments.status, 'pending_verification')).orderBy(desc(payments.createdAt)),
     ]);
 
     const confirmedOrders = orderRows.filter((o) => o.status !== 'failed' && o.status !== 'cancelled');
@@ -59,7 +60,26 @@ adminRouter.get('/dashboard', async (_req, res) => {
       .orderBy(desc(users.createdAt))
       .limit(50);
 
-    const hydratedLowStock = await hydrateProducts(lowStock.slice(0, 8));
+    const [hydratedLowStock, enrichedResult, pendingPaymentRows] = await Promise.all([
+      hydrateProducts(lowStock.slice(0, 8)),
+      enrichOrdersWithCategories(orderRows),
+      db
+        .select({
+          id: payments.id,
+          orderId: payments.orderId,
+          orderNumber: orders.orderNumber,
+          gateway: payments.gateway,
+          method: payments.method,
+          gatewayPaymentId: payments.gatewayPaymentId,
+          amountInr: payments.amountInr,
+          status: payments.status,
+          createdAt: payments.createdAt,
+        })
+        .from(payments)
+        .innerJoin(orders, eq(payments.orderId, orders.id))
+        .where(eq(payments.status, 'pending_verification'))
+        .orderBy(desc(payments.createdAt)),
+    ]);
 
     res.json({
       metrics: {
@@ -68,18 +88,45 @@ adminRouter.get('/dashboard', async (_req, res) => {
         totalCustomers: userCountRes[0]?.count ?? 0,
         totalProducts: productRows.length,
         lowStockCount: lowStock.length,
+        pendingVerificationsCount: pendingPaymentRows.length,
       },
       salesSeries,
-      recentOrders: orderRows.slice(0, 15),
+      categoryBreakdown: enrichedResult.categoryBreakdown,
+      recentOrders: enrichedResult.orders.slice(0, 20),
+      pendingPayments: pendingPaymentRows,
       lowStockProducts: hydratedLowStock,
       customers,
       coupons: couponRows,
       banners: bannerRows,
-      pendingPayments: paymentRows,
     });
   } catch (error) {
     console.error('Admin dashboard fetch failed:', error);
     res.status(500).json({ error: 'Unable to load admin metrics.' });
+  }
+});
+
+adminRouter.get('/orders', async (req, res) => {
+  try {
+    const categoryFilter = typeof req.query.category === 'string' ? req.query.category.trim().toLowerCase() : 'all';
+    const statusFilter = typeof req.query.status === 'string' ? req.query.status.trim().toLowerCase() : 'all';
+
+    const orderRows = await db.select().from(orders).orderBy(desc(orders.createdAt)).limit(300);
+    const { orders: enriched, categoryBreakdown } = await enrichOrdersWithCategories(orderRows);
+
+    const filtered = enriched.filter((o) => {
+      const catOk = !categoryFilter || categoryFilter === 'all' || o.categorySlugs.includes(categoryFilter);
+      const statusOk = !statusFilter || statusFilter === 'all' || o.status === statusFilter;
+      return catOk && statusOk;
+    });
+
+    res.json({
+      orders: filtered,
+      categoryBreakdown,
+      totalCount: enriched.length,
+    });
+  } catch (error) {
+    console.error('Admin category orders fetch failed:', error);
+    res.status(500).json({ error: 'Unable to load category-wise orders.' });
   }
 });
 
@@ -172,6 +219,14 @@ adminRouter.put('/products/:id', async (req, res) => {
       return;
     }
     const updates: Record<string, unknown> = { updatedAt: new Date() };
+    if (parsed.data.categorySlug) {
+      const [cat] = await db
+        .select()
+        .from(categories)
+        .where(eq(categories.slug, parsed.data.categorySlug.toLowerCase()))
+        .limit(1);
+      if (cat) updates.categoryId = cat.id;
+    }
     if (parsed.data.name !== undefined) updates.name = parsed.data.name;
     if (parsed.data.brand !== undefined) updates.brand = parsed.data.brand;
     if (parsed.data.subcategory !== undefined) updates.subcategory = parsed.data.subcategory;
@@ -241,51 +296,160 @@ adminRouter.patch('/orders/:id/status', async (req, res) => {
   }
 });
 
+// Verify or reject manual UPI / Bank Transfer payment references
 adminRouter.patch('/payments/:id/verify', async (req, res) => {
   try {
     const id = Number(req.params.id);
-    const approve = Boolean(req.body?.approve);
+    const decision = req.body?.decision === 'reject' ? 'reject' : 'approve';
     const [payment] = await db.select().from(payments).where(eq(payments.id, id)).limit(1);
     if (!payment) {
-      res.status(404).json({ error: 'Payment not found.' });
+      res.status(404).json({ error: 'Payment record not found.' });
       return;
     }
+
+    const nextPaymentStatus = decision === 'approve' ? 'captured' : 'rejected';
+    const nextOrderStatus = decision === 'approve' ? 'confirmed' : 'pending_payment';
+
     const [updatedPayment] = await db
       .update(payments)
-      .set({
-        status: approve ? 'verified' : 'failed',
-        verifiedAt: approve ? new Date() : null,
-        errorReason: approve ? null : 'Rejected during admin verification',
-      })
+      .set({ status: nextPaymentStatus, verifiedAt: decision === 'approve' ? new Date() : null })
       .where(eq(payments.id, id))
       .returning();
 
     const [updatedOrder] = await db
       .update(orders)
-      .set({ status: approve ? 'confirmed' : 'failed', updatedAt: new Date() })
+      .set({ status: nextOrderStatus, updatedAt: new Date() })
       .where(eq(orders.id, payment.orderId))
       .returning();
 
     if (updatedOrder) {
       await db.insert(notifications).values({
         userId: updatedOrder.userId,
-        title: approve
-          ? `Payment verified for ${updatedOrder.orderNumber}`
-          : `Payment verification issue for ${updatedOrder.orderNumber}`,
-        message: approve
-          ? `Your ₹${updatedOrder.totalInr.toLocaleString('en-IN')} transfer has been confirmed and dispatch is scheduled.`
-          : `We could not verify reference ${payment.gatewayPaymentId ?? ''}. Please contact concierge.`,
-        category: 'order',
-        linkPath: `/track-order/${updatedOrder.orderNumber}`,
+        title:
+          decision === 'approve'
+            ? `Payment verified for ${updatedOrder.orderNumber}`
+            : `Payment reference needs review`,
+        message:
+          decision === 'approve'
+            ? `Your ${payment.method} transfer of ₹${payment.amountInr.toLocaleString('en-IN')} has been verified. Dispatch is scheduled.`
+            : `We could not verify reference ${payment.gatewayPaymentId ?? ''} for order ${updatedOrder.orderNumber}. Please resubmit.`,
+        category: 'payment',
+        linkPath: decision === 'approve' ? `/track-order/${updatedOrder.orderNumber}` : `/payment/${updatedOrder.orderNumber}`,
       });
     }
 
     res.json({ payment: updatedPayment, order: updatedOrder });
   } catch (error) {
-    console.error('Admin payment verification failed:', error);
+    console.error('Payment verification failed:', error);
     res.status(500).json({ error: 'Unable to update payment verification.' });
   }
 });
+
+// Category & Subcategory Management
+const categorySchema = z.object({
+  name: z.string().trim().min(2).max(60),
+  slug: z.string().trim().min(2).max(60).optional(),
+  description: z.string().trim().max(300).optional().default(''),
+  heroImage: z.string().trim().max(400).optional().default('/src/assets/images/kala_womens_drape_1798010838742.jpg'),
+});
+
+adminRouter.post('/categories', async (req, res) => {
+  try {
+    const parsed = categorySchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Enter a valid category name.' });
+      return;
+    }
+    const slug = (parsed.data.slug || parsed.data.name)
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '');
+    if (!slug) {
+      res.status(400).json({ error: 'Invalid category slug.' });
+      return;
+    }
+    const [created] = await db
+      .insert(categories)
+      .values({
+        name: parsed.data.name,
+        slug,
+        description: parsed.data.description,
+        heroImageUrl: parsed.data.heroImage,
+        sortOrder: 50,
+      })
+      .returning();
+    res.status(201).json({ category: created });
+  } catch (error) {
+    console.error('Category create failed:', error);
+    res.status(500).json({ error: 'Category slug already exists or could not be created.' });
+  }
+});
+
+adminRouter.delete('/categories/:id', async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const linkedProducts = await db.select({ id: products.id }).from(products).where(eq(products.categoryId, id)).limit(1);
+    if (linkedProducts[0]) {
+      res.status(400).json({ error: 'Reassign or remove products in this category before deleting it.' });
+      return;
+    }
+    await db.delete(categories).where(eq(categories.id, id));
+    res.json({ ok: true });
+  } catch (error) {
+    console.error('Category delete failed:', error);
+    res.status(500).json({ error: 'Unable to delete category.' });
+  }
+});
+
+const subcategorySchema = z.object({
+  categoryId: z.number().int().positive(),
+  name: z.string().trim().min(2).max(60),
+  description: z.string().trim().max(260).optional().default(''),
+});
+
+adminRouter.post('/subcategories', async (req, res) => {
+  try {
+    const parsed = subcategorySchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Select a category and enter a valid subcategory name.' });
+      return;
+    }
+    const [parent] = await db.select().from(categories).where(eq(categories.id, parsed.data.categoryId)).limit(1);
+    if (!parent) {
+      res.status(404).json({ error: 'Parent category not found.' });
+      return;
+    }
+    const slug = parsed.data.name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '');
+    const [created] = await db
+      .insert(subcategories)
+      .values({
+        categoryId: parent.id,
+        slug,
+        name: parsed.data.name,
+        description: parsed.data.description,
+        sortOrder: 50,
+      })
+      .returning();
+    res.status(201).json({ subcategory: created });
+  } catch (error) {
+    console.error('Subcategory create failed:', error);
+    res.status(500).json({ error: 'Subcategory already exists in this category.' });
+  }
+});
+
+adminRouter.delete('/subcategories/:id', async (req, res) => {
+  try {
+    await db.delete(subcategories).where(eq(subcategories.id, Number(req.params.id)));
+    res.json({ ok: true });
+  } catch (error) {
+    console.error('Subcategory delete failed:', error);
+    res.status(500).json({ error: 'Unable to delete subcategory.' });
+  }
+});
+
 
 const couponSchema = z.object({
   code: z.string().trim().min(3).max(32),

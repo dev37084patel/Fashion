@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Heart, ShoppingBag } from 'lucide-react';
 import type { Product } from '../types/store.ts';
-import { discountPercent, formatInr } from '../lib/format.ts';
+import { discountPercent } from '../lib/format.ts';
 import { useStore } from '../context/StoreContext.tsx';
 
 export function ProductVisual({
@@ -51,7 +51,7 @@ export function ProductVisual({
 }
 
 export function ProductCard({ product }: { product: Product }) {
-  const { wishlistIds, toggleWishlist, addToCart } = useStore();
+  const { wishlistIds, toggleWishlist, addToCart, formatPrice } = useStore();
   const saved = wishlistIds.includes(product.id);
   const effectivePrice = product.discountPriceInr ?? product.priceInr;
   const off = discountPercent(product.priceInr, product.discountPriceInr);
@@ -117,10 +117,10 @@ export function ProductCard({ product }: { product: Product }) {
           {product.name}
         </Link>
         <div className="mt-auto pt-1 flex items-baseline gap-2.5 tabular-nums text-[14px]">
-          <span className="font-semibold text-neutral-950">{formatInr(effectivePrice)}</span>
+          <span className="font-semibold text-neutral-950">{formatPrice(effectivePrice)}</span>
           {off > 0 && (
             <>
-              <span className="text-neutral-400 line-through text-xs">{formatInr(product.priceInr)}</span>
+              <span className="text-neutral-400 line-through text-xs">{formatPrice(product.priceInr)}</span>
               <span className="text-neutral-700 text-xs">{off}% off</span>
             </>
           )}

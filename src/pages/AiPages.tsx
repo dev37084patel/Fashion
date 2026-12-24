@@ -3,7 +3,6 @@ import { useSearchParams } from 'react-router-dom';
 import { Sparkles, Upload } from 'lucide-react';
 import type { Product } from '../types/store.ts';
 import { ProductCard, ProductVisual } from '../components/ProductCard.tsx';
-import { formatInr } from '../lib/format.ts';
 import { useStore } from '../context/StoreContext.tsx';
 import { authFetch } from '../lib/firebase.ts';
 
@@ -27,7 +26,7 @@ interface OutfitBundle {
 }
 
 export function AiStylistPage() {
-  const { addToCart } = useStore();
+  const { addToCart, formatPrice } = useStore();
   const [mode, setMode] = useState<'stylist' | 'outfit'>('stylist');
   const [occasion, setOccasion] = useState<(typeof OCCASIONS)[number]>('Office');
   const [gender, setGender] = useState<'all' | 'men' | 'women' | 'kids'>('all');
@@ -158,7 +157,7 @@ export function AiStylistPage() {
 
             <div>
               <label className="block text-xs font-medium text-neutral-800 mb-2">
-                Maximum Budget: <span className="tabular-nums font-semibold">{formatInr(budgetInr)}</span>
+                Maximum Budget: <span className="tabular-nums font-semibold">{formatPrice(budgetInr)}</span>
               </label>
               <input
                 type="range"
@@ -242,7 +241,7 @@ export function AiStylistPage() {
                   </div>
                   <div className="text-left sm:text-right shrink-0">
                     <p className="text-xs text-neutral-500">Complete Look</p>
-                    <p className="text-xl font-semibold tabular-nums">{formatInr(stylistResult.totalOutfitInr)}</p>
+                    <p className="text-xl font-semibold tabular-nums">{formatPrice(stylistResult.totalOutfitInr)}</p>
                     <button
                       type="button"
                       onClick={() => {
@@ -327,7 +326,7 @@ export function AiStylistPage() {
                       <h2 className="font-display text-3xl font-normal">{bundle.title}</h2>
                       <p className="text-sm text-neutral-600 mt-1">{bundle.mood}</p>
                     </div>
-                    <p className="text-lg font-semibold tabular-nums">Total: {formatInr(bundle.totalInr)}</p>
+                    <p className="text-lg font-semibold tabular-nums">Total: {formatPrice(bundle.totalInr)}</p>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
                     {bundle.products.map((p) => (
@@ -345,6 +344,7 @@ export function AiStylistPage() {
 }
 
 export function VirtualTryOnPage() {
+  const { formatPrice } = useStore();
   const [searchParams] = useSearchParams();
   const initialProductId = Number(searchParams.get('product') ?? 0);
 
@@ -467,7 +467,7 @@ export function VirtualTryOnPage() {
             >
               {products.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.name} — {formatInr(p.discountPriceInr ?? p.priceInr)}
+                  {p.name} — {formatPrice(p.discountPriceInr ?? p.priceInr)}
                 </option>
               ))}
             </select>
@@ -483,7 +483,7 @@ export function VirtualTryOnPage() {
                 <div className="text-xs">
                   <p className="font-medium text-neutral-950">{activeProduct.name}</p>
                   <p className="text-neutral-500 mt-0.5">{activeProduct.brand}</p>
-                  <p className="mt-1 tabular-nums">{formatInr(activeProduct.discountPriceInr ?? activeProduct.priceInr)}</p>
+                  <p className="mt-1 tabular-nums">{formatPrice(activeProduct.discountPriceInr ?? activeProduct.priceInr)}</p>
                 </div>
               </div>
             )}

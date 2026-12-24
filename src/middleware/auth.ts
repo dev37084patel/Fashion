@@ -24,27 +24,46 @@ export async function syncDbUser(decoded: DecodedIdToken) {
   const email = (decoded.email ?? `${decoded.uid}@users.kala.local`).toLowerCase();
   const isDefaultAdmin = email === INITIAL_ADMIN_EMAIL;
   try {
-    const existing = await db.select().from(users).where(eq(users.uid, decoded.uid)).limit(1);
-    if (existing[0]) {
-      const nextRole = isDefaultAdmin ? 'admin' : existing[0].role;
+    const byUid = await db.select().from(users).where(eq(users.uid, decoded.uid)).limit(1);
+    if (byUid[0]) {
+      const nextRole = isDefaultAdmin ? 'admin' : byUid[0].role;
+      const nextVerified = Boolean(decoded.email_verified) || byUid[0].emailVerified;
       if (
-        existing[0].email !== email ||
-        existing[0].emailVerified !== Boolean(decoded.email_verified) ||
-        existing[0].role !== nextRole
+        byUid[0].email !== email ||
+        byUid[0].emailVerified !== nextVerified ||
+        byUid[0].role !== nextRole
       ) {
         const [updated] = await db
           .update(users)
           .set({
             email,
             role: nextRole,
-            emailVerified: Boolean(decoded.email_verified),
+            emailVerified: nextVerified,
             updatedAt: new Date(),
           })
-          .where(eq(users.id, existing[0].id))
+          .where(eq(users.id, byUid[0].id))
           .returning();
         return updated;
       }
-      return existing[0];
+      return byUid[0];
+    }
+
+    // Reconcile if the same email previously signed in via another provider (e.g. Email OTP vs Google)
+    const byEmail = await db.select().from(users).where(eq(users.email, email)).limit(1);
+    if (byEmail[0]) {
+      const nextRole = isDefaultAdmin ? 'admin' : byEmail[0].role;
+      const nextVerified = Boolean(decoded.email_verified) || byEmail[0].emailVerified;
+      const [reconciled] = await db
+        .update(users)
+        .set({
+          uid: decoded.uid,
+          role: nextRole,
+          emailVerified: nextVerified,
+          updatedAt: new Date(),
+        })
+        .where(eq(users.id, byEmail[0].id))
+        .returning();
+      return reconciled;
     }
 
     const [created] = await db
@@ -59,6 +78,7 @@ export async function syncDbUser(decoded: DecodedIdToken) {
         target: users.uid,
         set: {
           email,
+          role: isDefaultAdmin ? 'admin' : undefined,
           emailVerified: Boolean(decoded.email_verified),
           updatedAt: new Date(),
         },

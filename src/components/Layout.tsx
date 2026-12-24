@@ -1,16 +1,37 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
-import { Heart, Menu, Search, ShoppingBag, User, X } from 'lucide-react';
+import { Globe, Heart, LogOut, Menu, Search, ShieldCheck, ShoppingBag, User, X } from 'lucide-react';
 import { useStore } from '../context/StoreContext.tsx';
+import { SUPPORTED_COUNTRIES } from '../lib/format.ts';
 
 export function Layout({ children }: { children: React.ReactNode }) {
-  const { cart, account, wishlistIds, toasts, dismissToast } = useStore();
+  const { cart, account, wishlistIds, toasts, dismissToast, countryCode, country, setCountryCode, signOutUser } = useStore();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const accountMenuRef = useRef<HTMLDivElement>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [newsletterEmail, setNewsletterEmail] = useState('');
   const [newsletterMsg, setNewsletterMsg] = useState('');
   const navigate = useNavigate();
+
+  useEffect(() => {
+    if (!accountMenuOpen) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (accountMenuRef.current && !accountMenuRef.current.contains(e.target as Node)) {
+        setAccountMenuOpen(false);
+      }
+    };
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setAccountMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, [accountMenuOpen]);
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -45,6 +66,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
       isActive ? 'text-neutral-950 border-b border-neutral-950 font-medium' : 'text-neutral-600'
     }`;
 
+  const accountInitial = account?.email ? account.email[0].toUpperCase() : 'K';
+
   return (
     <div className="min-h-screen flex flex-col bg-white text-neutral-950">
       {/* Slim Top Bar — strictly 3 zones separated by gap-8 */}
@@ -78,8 +101,24 @@ export function Layout({ children }: { children: React.ReactNode }) {
             <NavLink to="/ai-stylist" className={navLinkClass}>Stylist</NavLink>
           </nav>
 
-          {/* Zone 3: Minimal icon utilities + Bag */}
-          <div className="flex items-center gap-4 shrink-0">
+          {/* Zone 3: Minimal country/currency selector + icon utilities + Bag */}
+          <div className="flex items-center gap-3 sm:gap-4 shrink-0">
+            <div className="hidden md:flex items-center gap-1 text-xs text-neutral-700 whitespace-nowrap shrink-0">
+              <Globe className="h-3.5 w-3.5 text-neutral-500 shrink-0" strokeWidth={1.6} />
+              <label htmlFor="header-country-select" className="sr-only">Select country and currency</label>
+              <select
+                id="header-country-select"
+                value={countryCode}
+                onChange={(e) => setCountryCode(e.target.value)}
+                className="bg-transparent text-xs font-medium text-neutral-900 outline-none cursor-pointer pr-1"
+              >
+                {SUPPORTED_COUNTRIES.map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.code} · {c.currency}
+                  </option>
+                ))}
+              </select>
+            </div>
             <button
               type="button"
               onClick={() => setSearchOpen((v) => !v)}
@@ -98,13 +137,76 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 <span className="ml-0.5 text-[11px] font-medium tabular-nums">{wishlistIds.length}</span>
               )}
             </Link>
-            <Link
-              to={account ? '/profile' : '/login'}
-              aria-label={account ? 'My Account' : 'Sign In'}
-              className="hidden sm:flex items-center gap-1.5 p-2 text-neutral-800 hover:text-neutral-950 transition-colors text-xs font-medium whitespace-nowrap shrink-0"
-            >
-              <User className="h-[18px] w-[18px]" strokeWidth={1.6} />
-            </Link>
+
+            {account ? (
+              <div ref={accountMenuRef} className="relative hidden sm:block">
+                <button
+                  type="button"
+                  onClick={() => setAccountMenuOpen((v) => !v)}
+                  aria-label="Account menu"
+                  aria-expanded={accountMenuOpen}
+                  className="flex items-center gap-2 p-1 text-neutral-900 hover:text-neutral-950 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <span className="h-7 w-7 rounded-full bg-neutral-950 text-white text-xs font-medium flex items-center justify-center">
+                    {accountInitial}
+                  </span>
+                </button>
+                {accountMenuOpen && (
+                  <div className="absolute right-0 mt-2 w-60 bg-white border border-neutral-200 shadow-lg py-2 z-50">
+                    <div className="px-4 py-2.5 border-b border-neutral-100">
+                      <p className="text-xs font-medium text-neutral-950 truncate">{account.email}</p>
+                      <p className="text-[11px] text-neutral-500 mt-0.5 flex items-center gap-1 capitalize">
+                        {account.role === 'admin' && <ShieldCheck className="h-3 w-3 text-neutral-950" strokeWidth={1.8} />}
+                        {account.role === 'admin' ? 'Administrator' : 'Member Account'}
+                      </p>
+                    </div>
+                    <div className="py-1 text-xs">
+                      <Link to="/profile" onClick={() => setAccountMenuOpen(false)} className="block px-4 py-2 text-neutral-700 hover:bg-neutral-50 hover:text-neutral-950">
+                        Profile & Measurements
+                      </Link>
+                      <Link to="/orders" onClick={() => setAccountMenuOpen(false)} className="block px-4 py-2 text-neutral-700 hover:bg-neutral-50 hover:text-neutral-950">
+                        My Orders
+                      </Link>
+                      <Link to="/addresses" onClick={() => setAccountMenuOpen(false)} className="block px-4 py-2 text-neutral-700 hover:bg-neutral-50 hover:text-neutral-950">
+                        Saved Addresses
+                      </Link>
+                      <Link to="/wishlist" onClick={() => setAccountMenuOpen(false)} className="block px-4 py-2 text-neutral-700 hover:bg-neutral-50 hover:text-neutral-950">
+                        Wishlist ({wishlistIds.length})
+                      </Link>
+                      {account.role === 'admin' && (
+                        <Link to="/admin" onClick={() => setAccountMenuOpen(false)} className="block px-4 py-2 font-medium text-neutral-950 border-t border-neutral-100 mt-1 pt-2 hover:bg-neutral-50">
+                          Admin Studio
+                        </Link>
+                      )}
+                    </div>
+                    <div className="border-t border-neutral-100 pt-1">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          setAccountMenuOpen(false);
+                          await signOutUser();
+                          navigate('/');
+                        }}
+                        className="w-full px-4 py-2 text-left text-xs text-neutral-700 hover:bg-neutral-50 hover:text-neutral-950 flex items-center gap-2 cursor-pointer"
+                      >
+                        <LogOut className="h-3.5 w-3.5" strokeWidth={1.6} />
+                        Sign Out
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <Link
+                to="/login"
+                aria-label="Sign In"
+                className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 text-neutral-800 hover:text-neutral-950 transition-colors text-xs font-medium whitespace-nowrap shrink-0"
+              >
+                <User className="h-[17px] w-[17px]" strokeWidth={1.6} />
+                <span>Sign In</span>
+              </Link>
+            )}
+
             <Link
               to="/cart"
               className="flex items-center gap-2 px-3.5 py-2 bg-neutral-950 text-white text-xs font-medium tracking-wide hover:bg-neutral-800 transition-colors whitespace-nowrap shrink-0"
@@ -196,7 +298,24 @@ export function Layout({ children }: { children: React.ReactNode }) {
               </nav>
             </div>
             <div className="pt-6 border-t border-neutral-200 flex flex-col gap-3 text-sm">
-              <Link to={account ? '/profile' : '/login'} onClick={() => setMobileMenuOpen(false)} className="font-medium">
+              <div className="pb-2">
+                <label htmlFor="mobile-country-select" className="block text-[11px] text-neutral-500 mb-1">
+                  Country & Currency
+                </label>
+                <select
+                  id="mobile-country-select"
+                  value={countryCode}
+                  onChange={(e) => setCountryCode(e.target.value)}
+                  className="w-full border border-neutral-300 px-3 py-2 text-xs bg-white outline-none"
+                >
+                  {SUPPORTED_COUNTRIES.map((c) => (
+                    <option key={c.code} value={c.code}>
+                      {c.name} ({c.currency})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <Link to={account ? '/profile' : '/login'} onClick={() => setMobileMenuOpen(false)} className="font-medium truncate">
                 {account ? account.email : 'Sign In / Register'}
               </Link>
               <Link to="/wishlist" onClick={() => setMobileMenuOpen(false)} className="text-neutral-600">
@@ -209,6 +328,20 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 <Link to="/admin" onClick={() => setMobileMenuOpen(false)} className="font-medium text-neutral-950">
                   Admin Studio
                 </Link>
+              )}
+              {account && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setMobileMenuOpen(false);
+                    await signOutUser();
+                    navigate('/');
+                  }}
+                  className="text-left text-neutral-600 hover:text-neutral-950 pt-2 border-t border-neutral-100 flex items-center gap-2 cursor-pointer"
+                >
+                  <LogOut className="h-4 w-4" strokeWidth={1.6} />
+                  Sign Out
+                </button>
               )}
             </div>
           </aside>
@@ -280,21 +413,23 @@ export function Layout({ children }: { children: React.ReactNode }) {
             <ul className="space-y-2.5">
               <li><Link to="/orders" className="hover:text-white transition-colors">My Orders</Link></li>
               <li><Link to="/track-order" className="hover:text-white transition-colors">Track Order</Link></li>
+              <li><Link to="/size-guide" className="hover:text-white transition-colors">Size & Fit Guide</Link></li>
+              <li><Link to="/returns" className="hover:text-white transition-colors">Shipping & Returns</Link></li>
               <li><Link to="/addresses" className="hover:text-white transition-colors">Addresses</Link></li>
               <li><Link to="/notifications" className="hover:text-white transition-colors">Notifications</Link></li>
-              <li><Link to="/profile" className="hover:text-white transition-colors">Profile & Fit</Link></li>
             </ul>
           </div>
 
           <div className="lg:col-span-2 space-y-3 text-sm">
-            <p className="text-xs text-neutral-400 tracking-wide">Account</p>
+            <p className="text-xs text-neutral-400 tracking-wide">Account & Admin</p>
             <ul className="space-y-2.5">
-              <li><Link to="/login" className="hover:text-white transition-colors">Sign In</Link></li>
-              <li><Link to="/register" className="hover:text-white transition-colors">Create Account</Link></li>
+              <li><Link to="/profile" className="hover:text-white transition-colors">Profile & Fit</Link></li>
               <li><Link to="/wishlist" className="hover:text-white transition-colors">Wishlist</Link></li>
-              <li><Link to="/cart" className="hover:text-white transition-colors">Shopping Bag</Link></li>
               <li><Link to="/admin" className="hover:text-white transition-colors">Admin Dashboard</Link></li>
+              <li><Link to="/admin/orders" className="hover:text-white transition-colors">Category Orders</Link></li>
+              <li><Link to="/admin/categories" className="hover:text-white transition-colors">Categories & Subcategories</Link></li>
               <li><Link to="/admin/products" className="hover:text-white transition-colors">Manage Catalog</Link></li>
+              <li><Link to="/pages" className="hover:text-white transition-colors">All Store Pages</Link></li>
             </ul>
           </div>
         </div>
@@ -302,7 +437,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <div className="border-t border-neutral-800">
           <div className="max-w-[1440px] mx-auto px-5 md:px-10 py-5 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-neutral-500">
             <p>© {new Date().getFullYear()} KALA Atelier. All rights reserved.</p>
-            <p>INR pricing · Express shipping across India · Free above ₹4,999</p>
+            <p>
+              Viewing {country.name} ({country.currency}) · {country.shippingNote} · Settled in INR
+            </p>
           </div>
         </div>
       </footer>

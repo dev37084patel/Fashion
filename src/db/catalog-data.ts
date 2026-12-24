@@ -45,6 +45,38 @@ export const SEED_CATEGORIES = [
   },
 ];
 
+export const SEED_SUBCATEGORIES = [
+  // Men
+  { categorySlug: 'men', slug: 'blazers', name: 'Blazers', description: 'Double and single-breasted wool tailoring', sortOrder: 1 },
+  { categorySlug: 'men', slug: 'shirts', name: 'Shirts', description: 'Supima poplin and architectural shirting', sortOrder: 2 },
+  { categorySlug: 'men', slug: 't-shirts-knits', name: 'T-Shirts & Knits', description: 'Fine merino knitwear and heavyweight tees', sortOrder: 3 },
+  { categorySlug: 'men', slug: 'trousers-jeans', name: 'Trousers & Jeans', description: 'Pleated wool trousers and raw selvedge denim', sortOrder: 4 },
+  { categorySlug: 'men', slug: 'outerwear', name: 'Outerwear', description: 'Longline wool overcoats and structured layers', sortOrder: 5 },
+  // Women
+  { categorySlug: 'women', slug: 'dresses', name: 'Dresses', description: 'Micro-pleated silk and sculpted evening dresses', sortOrder: 1 },
+  { categorySlug: 'women', slug: 'blazers', name: 'Blazers', description: 'Single-breasted silk-linen tailoring', sortOrder: 2 },
+  { categorySlug: 'women', slug: 'outerwear', name: 'Outerwear', description: 'Draped gabardine trenches and winter coats', sortOrder: 3 },
+  { categorySlug: 'women', slug: 'trousers-jeans', name: 'Trousers & Jeans', description: 'High-rise wide-leg crepe tailoring', sortOrder: 4 },
+  { categorySlug: 'women', slug: 'skirts', name: 'Skirts', description: 'Knife-pleated fluid georgette silhouettes', sortOrder: 5 },
+  // Kids
+  { categorySlug: 'kids', slug: 'shirts', name: 'Shirts', description: 'Soft organic cotton overshirts and tops', sortOrder: 1 },
+  { categorySlug: 'kids', slug: 't-shirts-knits', name: 'T-Shirts & Knits', description: 'Breathable ribbed tees and everyday knits', sortOrder: 2 },
+  { categorySlug: 'kids', slug: 'trousers', name: 'Trousers', description: 'Smart comfort chinos for all occasions', sortOrder: 3 },
+  { categorySlug: 'kids', slug: 'sneakers', name: 'Sneakers', description: 'Durable hook-and-loop leather trainers', sortOrder: 4 },
+  { categorySlug: 'kids', slug: 'outerwear', name: 'Outerwear', description: 'Lightweight hooded jackets and cardigans', sortOrder: 5 },
+  // Footwear
+  { categorySlug: 'footwear', slug: 'boots', name: 'Boots', description: 'Hand-lasted Italian calfskin boots', sortOrder: 1 },
+  { categorySlug: 'footwear', slug: 'sneakers', name: 'Sneakers', description: 'Low-profile monochrome court trainers', sortOrder: 2 },
+  { categorySlug: 'footwear', slug: 'heels-mules', name: 'Heels & Mules', description: 'Architectural square-toe leather mules', sortOrder: 3 },
+  { categorySlug: 'footwear', slug: 'formal', name: 'Formal', description: 'Storm-welted derbies and minimal oxfords', sortOrder: 4 },
+  { categorySlug: 'footwear', slug: 'loafers', name: 'Loafers', description: 'Brushed calfskin penny and slip-on loafers', sortOrder: 5 },
+  // Accessories
+  { categorySlug: 'accessories', slug: 'bags', name: 'Bags', description: 'Structured totes, briefs, and evening clutches', sortOrder: 1 },
+  { categorySlug: 'accessories', slug: 'belts', name: 'Belts', description: 'Sculpted obi belts and calfskin straps', sortOrder: 2 },
+  { categorySlug: 'accessories', slug: 'scarves', name: 'Scarves', description: 'Cashmere-blend wraps and tonal stoles', sortOrder: 3 },
+  { categorySlug: 'accessories', slug: 'eyewear', name: 'Eyewear', description: 'Acetate monochrome frames and sunwear', sortOrder: 4 },
+];
+
 export interface SeedProduct {
   sku: string;
   slug: string;
@@ -789,6 +821,142 @@ export const SEED_PRODUCTS: SeedProduct[] = [
     isFeatured: true,
     images: [
       { url: MEDIA.accessories, altText: 'Obsidian Structured Commuter Brief', color: 'Obsidian', focalPosition: '50% 48%', imageFilter: 'grayscale(1) contrast(1.12) brightness(0.95)' },
+    ],
+  },
+  {
+    sku: 'KLA-K-005',
+    slug: 'stone-cotton-hooded-zip-jacket',
+    name: 'Stone Cotton Hooded Zip Jacket',
+    brand: 'KALA Junior',
+    categorySlug: 'kids',
+    subcategory: 'Outerwear',
+    description:
+      'Breathable brushed fleece hooded jacket with tonal matte zipper and deep welt pockets tailored for crisp mornings and travel.',
+    priceInr: 3990,
+    discountPriceInr: 3190,
+    stockQuantity: 28,
+    rating: '4.86',
+    reviewCount: 16,
+    availableSizes: ['4-5Y', '6-7Y', '8-9Y', '10-11Y', '12-13Y'],
+    availableColors: ['Stone', 'Charcoal'],
+    specifications: {
+      Fabric: '100% Organic Cotton Fleece',
+      Weight: '340 GSM',
+      Care: 'Machine wash cold',
+    },
+    occasions: ['Casual', 'Travel'],
+    isNewArrival: true,
+    images: [
+      { url: MEDIA.kids, altText: 'Stone Cotton Hooded Zip Jacket', color: 'Stone', focalPosition: '50% 30%', imageFilter: 'grayscale(0.9) contrast(1.04)' },
+    ],
+  },
+  {
+    sku: 'KLA-F-005',
+    slug: 'noir-brushed-calfskin-penny-loafer',
+    name: 'Noir Brushed Calfskin Penny Loafer',
+    brand: 'KALA Footwear',
+    categorySlug: 'footwear',
+    subcategory: 'Loafers',
+    description:
+      'Sleek hand-stitched almond-toe penny loafer crafted from brushed matte calfskin with stacked leather outsole for boardroom to evening wear.',
+    priceInr: 10990,
+    discountPriceInr: 8490,
+    stockQuantity: 24,
+    rating: '4.89',
+    reviewCount: 31,
+    availableSizes: ['UK 6', 'UK 7', 'UK 8', 'UK 9', 'UK 10', 'UK 11'],
+    availableColors: ['Obsidian', 'Graphite'],
+    specifications: {
+      Upper: 'Brushed Full-Grain Calfskin',
+      Lining: 'Breathable Calfskin',
+      Construction: 'Blake Stitched',
+    },
+    occasions: ['Office', 'Wedding', 'Party'],
+    isTrending: true,
+    images: [
+      { url: MEDIA.footwear, altText: 'Noir Brushed Calfskin Penny Loafer', color: 'Obsidian', focalPosition: '44% 55%', imageFilter: 'grayscale(1) contrast(1.12)' },
+    ],
+  },
+  {
+    sku: 'KLA-A-004',
+    slug: 'ivory-cashmere-wool-fringe-scarf',
+    name: 'Ivory Cashmere-Wool Fringe Scarf',
+    brand: 'KALA Objects',
+    categorySlug: 'accessories',
+    subcategory: 'Scarves',
+    description:
+      'Generously proportioned brushed wrap loomed from Mongolian cashmere and fine merino wool finished with hand-twisted tonal fringe.',
+    priceInr: 6490,
+    discountPriceInr: 4990,
+    stockQuantity: 30,
+    rating: '4.93',
+    reviewCount: 27,
+    availableSizes: ['One Size'],
+    availableColors: ['Ivory', 'Charcoal', 'Obsidian'],
+    specifications: {
+      Material: '30% Cashmere, 70% Merino Wool',
+      Dimensions: '200 × 45 cm',
+      Care: 'Dry clean only',
+    },
+    occasions: ['Travel', 'Office', 'Casual'],
+    isNewArrival: true,
+    images: [
+      { url: MEDIA.hero, altText: 'Ivory Cashmere-Wool Fringe Scarf', color: 'Ivory', focalPosition: '58% 26%', imageFilter: 'grayscale(0.85) brightness(1.08)' },
+    ],
+  },
+  {
+    sku: 'KLA-A-005',
+    slug: 'obsidian-acetate-sculpted-sunglasses',
+    name: 'Obsidian Acetate Sculpted Sunglasses',
+    brand: 'KALA Objects',
+    categorySlug: 'accessories',
+    subcategory: 'Eyewear',
+    description:
+      'Hand-carved Mazzucchelli black acetate frame with bevelled architectural temples and UV400 tinted smoke mineral glass lenses.',
+    priceInr: 8490,
+    discountPriceInr: 6990,
+    stockQuantity: 19,
+    rating: '4.88',
+    reviewCount: 21,
+    availableSizes: ['One Size'],
+    availableColors: ['Obsidian', 'Ash'],
+    specifications: {
+      Frame: 'Italian Bio-Acetate',
+      Lenses: 'Polarized UV400 Smoke',
+      Hardware: 'Five-barrel stainless hinge',
+    },
+    occasions: ['Travel', 'Casual', 'Party'],
+    isExclusive: true,
+    images: [
+      { url: MEDIA.accessories, altText: 'Obsidian Acetate Sculpted Sunglasses', color: 'Obsidian', focalPosition: '50% 35%', imageFilter: 'grayscale(1) contrast(1.18)' },
+    ],
+  },
+  {
+    sku: 'KLA-W-008',
+    slug: 'charcoal-cashmere-wrap-coat',
+    name: 'Charcoal Cashmere Wrap Coat',
+    brand: 'KALA Atelier',
+    categorySlug: 'women',
+    subcategory: 'Outerwear',
+    description:
+      'Hand-finished unlined double-faced wool-cashmere coat featuring wide shawl lapels, dropped sleeves, and long tonal tie belt.',
+    priceInr: 28990,
+    discountPriceInr: 23490,
+    stockQuantity: 11,
+    rating: '4.96',
+    reviewCount: 18,
+    availableSizes: ['XS', 'S', 'M', 'L'],
+    availableColors: ['Charcoal', 'Obsidian'],
+    specifications: {
+      Fabric: '85% Virgin Wool, 15% Cashmere',
+      Weight: '540 GSM Double-Faced',
+      Fit: 'Relaxed Draped',
+    },
+    occasions: ['Office', 'Travel', 'Wedding'],
+    isExclusive: true,
+    isFeatured: true,
+    images: [
+      { url: MEDIA.hero, altText: 'Charcoal Cashmere Wrap Coat', color: 'Charcoal', focalPosition: '43% 34%', imageFilter: 'grayscale(1) contrast(1.1)' },
     ],
   },
 ];

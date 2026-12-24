@@ -1,41 +1,56 @@
 import React, { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Search, SlidersHorizontal, Sparkles, X } from 'lucide-react';
-import type { Product } from '../types/store.ts';
+import type { Product, Subcategory } from '../types/store.ts';
 import { ProductCard } from '../components/ProductCard.tsx';
+import { useStore } from '../context/StoreContext.tsx';
 
 const CATEGORY_COPY: Record<string, { title: string; subtitle: string }> = {
-  all: { title: 'All Collections', subtitle: 'Complete monochrome tailoring, leather objects, and knitwear in INR.' },
-  men: { title: "Men's Collection", subtitle: 'Structured wool blazers, crisp Supima shirts, and pleated trousers.' },
-  women: { title: "Women's Collection", subtitle: 'Pleated mulberry silk dresses, draped trenches, and wide-leg silhouettes.' },
-  kids: { title: 'Kids Collection', subtitle: 'GOTS-certified organic cotton overshirts and comfortable tailored essentials.' },
-  footwear: { title: 'Footwear', subtitle: 'Italian calfskin Chelsea boots, minimal court trainers, and sculpted mules.' },
-  accessories: { title: 'Accessories', subtitle: 'Architectural pebbled leather totes, obi belts, and evening clutches.' },
+  all: { title: 'All Collections', subtitle: 'Complete monochrome tailoring, leather objects, footwear, and knitwear.' },
+  men: { title: "Men's Collection", subtitle: 'Structured wool blazers, crisp Supima shirts, knitwear, and pleated trousers.' },
+  women: { title: "Women's Collection", subtitle: 'Pleated mulberry silk dresses, draped trenches, knitwear, and wide-leg silhouettes.' },
+  kids: { title: 'Kids Collection', subtitle: 'GOTS-certified organic cotton overshirts, dresses, knitwear, and essentials.' },
+  footwear: { title: 'Footwear', subtitle: 'Italian calfskin Chelsea boots, loafers, court trainers, and sculpted mules.' },
+  accessories: { title: 'Accessories', subtitle: 'Architectural pebbled leather totes, scarves, belts, eyewear, and clutches.' },
 };
 
 export function ProductListingPage({ category = 'all' }: { category?: string }) {
+  const { country } = useStore();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialSub = searchParams.get('subcategory') ?? '';
+
   const [products, setProducts] = useState<Product[]>([]);
+  const [subcategories, setSubcategories] = useState<Subcategory[]>([]);
   const [brands, setBrands] = useState<string[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [sort, setSort] = useState('featured');
+  const [selectedSubcategory, setSelectedSubcategory] = useState(initialSub);
   const [selectedBrand, setSelectedBrand] = useState('');
   const [selectedColor, setSelectedColor] = useState('');
   const [maxPrice, setMaxPrice] = useState('');
   const [page, setPage] = useState(1);
   const [filtersOpen, setFiltersOpen] = useState(false);
 
-  const copy = CATEGORY_COPY[category] ?? CATEGORY_COPY.all;
+  const copy = CATEGORY_COPY[category] ?? {
+    title: category.charAt(0).toUpperCase() + category.slice(1).replace(/-/g, ' '),
+    subtitle: 'Curated pieces from the KALA seasonal wardrobe.',
+  };
+
+  useEffect(() => {
+    setSelectedSubcategory(searchParams.get('subcategory') ?? '');
+  }, [category, searchParams]);
 
   useEffect(() => {
     setPage(1);
-  }, [category, sort, selectedBrand, selectedColor, maxPrice]);
+  }, [category, selectedSubcategory, sort, selectedBrand, selectedColor, maxPrice]);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
     const params = new URLSearchParams();
     if (category && category !== 'all') params.set('category', category);
+    if (selectedSubcategory) params.set('subcategory', selectedSubcategory);
     if (sort) params.set('sort', sort);
     if (selectedBrand) params.set('brand', selectedBrand);
     if (selectedColor) params.set('color', selectedColor);
@@ -49,6 +64,7 @@ export function ProductListingPage({ category = 'all' }: { category?: string }) 
         if (!active) return;
         setProducts(data.products ?? []);
         setBrands(data.brands ?? []);
+        setSubcategories(data.subcategories ?? []);
         setTotal(data.total ?? 0);
       })
       .finally(() => {
@@ -57,9 +73,18 @@ export function ProductListingPage({ category = 'all' }: { category?: string }) 
     return () => {
       active = false;
     };
-  }, [category, sort, selectedBrand, selectedColor, maxPrice, page]);
+  }, [category, selectedSubcategory, sort, selectedBrand, selectedColor, maxPrice, page]);
+
+  const handleSelectSubcategory = (slug: string) => {
+    setSelectedSubcategory(slug);
+    const next = new URLSearchParams(searchParams);
+    if (slug) next.set('subcategory', slug);
+    else next.delete('subcategory');
+    setSearchParams(next, { replace: true });
+  };
 
   const clearFilters = () => {
+    handleSelectSubcategory('');
     setSelectedBrand('');
     setSelectedColor('');
     setMaxPrice('');
@@ -71,7 +96,7 @@ export function ProductListingPage({ category = 'all' }: { category?: string }) 
       <div className="pb-8 border-b border-neutral-200 flex flex-col md:flex-row md:items-end justify-between gap-6">
         <div>
           <p className="text-xs text-neutral-500 tracking-[0.16em] uppercase mb-2">
-            KALA · {total} {total === 1 ? 'Piece' : 'Pieces'}
+            KALA · {total} {total === 1 ? 'Piece' : 'Pieces'} · {country.currency}
           </p>
           <h1 className="font-display text-4xl md:text-5xl font-normal text-neutral-950">
             {copy.title}
@@ -102,6 +127,42 @@ export function ProductListingPage({ category = 'all' }: { category?: string }) 
           </select>
         </div>
       </div>
+
+      {/* Subcategory Filter Bar */}
+      {subcategories.length > 0 && (
+        <div className="py-4 border-b border-neutral-200 flex items-center gap-5 overflow-x-auto no-scrollbar">
+          <button
+            type="button"
+            onClick={() => handleSelectSubcategory('')}
+            className={`whitespace-nowrap shrink-0 text-xs pb-1 transition-colors cursor-pointer ${
+              !selectedSubcategory
+                ? 'font-semibold text-neutral-950 border-b border-neutral-950'
+                : 'text-neutral-500 hover:text-neutral-950'
+            }`}
+          >
+            All {category === 'all' ? 'Subcategories' : copy.title.replace(' Collection', '')}
+          </button>
+          {subcategories.map((sub) => {
+            const active =
+              selectedSubcategory.toLowerCase() === sub.slug.toLowerCase() ||
+              selectedSubcategory.toLowerCase() === sub.name.toLowerCase();
+            return (
+              <button
+                key={sub.id}
+                type="button"
+                onClick={() => handleSelectSubcategory(sub.slug)}
+                className={`whitespace-nowrap shrink-0 text-xs pb-1 transition-colors cursor-pointer ${
+                  active
+                    ? 'font-semibold text-neutral-950 border-b border-neutral-950'
+                    : 'text-neutral-500 hover:text-neutral-950'
+                }`}
+              >
+                {sub.name}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {filtersOpen && (
         <div className="py-6 border-b border-neutral-200 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 bg-neutral-50 px-5">

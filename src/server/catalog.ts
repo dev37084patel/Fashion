@@ -13,6 +13,7 @@ import {
   products,
   productVariants,
   reviews,
+  subcategories,
 } from '../db/schema.ts';
 import { optionalAuth, type AuthRequest } from '../middleware/auth.ts';
 
@@ -56,8 +57,35 @@ export async function hydrateProducts(rows: Array<typeof products.$inferSelect>)
 catalogRouter.get('/categories', async (_req, res) => {
   try {
     await ensureSeeded();
-    const rows = await db.select().from(categories).orderBy(asc(categories.sortOrder));
-    res.json({ categories: rows });
+    const [catRows, subRows, prodRows] = await Promise.all([
+      db.select().from(categories).orderBy(asc(categories.sortOrder), asc(categories.id)),
+      db.select().from(subcategories).orderBy(asc(subcategories.sortOrder), asc(subcategories.id)),
+      db.select({ categoryId: products.categoryId, subcategory: products.subcategory }).from(products),
+    ]);
+
+    const catCount = new Map<number, number>();
+    const subCount = new Map<string, number>();
+    for (const p of prodRows) {
+      catCount.set(p.categoryId, (catCount.get(p.categoryId) ?? 0) + 1);
+      const subKey = `${p.categoryId}:${p.subcategory.trim().toLowerCase()}`;
+      subCount.set(subKey, (subCount.get(subKey) ?? 0) + 1);
+    }
+
+    const subsByCat = new Map<number, Array<(typeof subRows)[number] & { productCount: number }>>();
+    for (const sub of subRows) {
+      const list = subsByCat.get(sub.categoryId) ?? [];
+      const count = subCount.get(`${sub.categoryId}:${sub.name.trim().toLowerCase()}`) ?? 0;
+      list.push({ ...sub, productCount: count });
+      subsByCat.set(sub.categoryId, list);
+    }
+
+    const enriched = catRows.map((c) => ({
+      ...c,
+      productCount: catCount.get(c.id) ?? 0,
+      subcategories: subsByCat.get(c.id) ?? [],
+    }));
+
+    res.json({ categories: enriched });
   } catch (error) {
     console.error('Failed to fetch categories:', error);
     res.status(500).json({ error: 'Unable to load categories.' });
@@ -94,6 +122,7 @@ catalogRouter.get('/products', async (req, res) => {
   try {
     await ensureSeeded();
     const categorySlug = typeof req.query.category === 'string' ? req.query.category.trim().toLowerCase() : '';
+    const subcategoryParam = typeof req.query.subcategory === 'string' ? req.query.subcategory.trim().toLowerCase() : '';
     const search = typeof req.query.q === 'string' ? req.query.q.trim() : '';
     const brand = typeof req.query.brand === 'string' ? req.query.brand.trim() : '';
     const color = typeof req.query.color === 'string' ? req.query.color.trim().toLowerCase() : '';
@@ -107,14 +136,36 @@ catalogRouter.get('/products', async (req, res) => {
     const limit = Math.min(48, Math.max(1, Number(req.query.limit ?? 24) || 24));
 
     const conditions = [];
+    let activeCategoryId: number | null = null;
 
     if (categorySlug && categorySlug !== 'all' && categorySlug !== 'shop') {
       const cat = await db.select().from(categories).where(eq(categories.slug, categorySlug)).limit(1);
       if (cat[0]) {
+        activeCategoryId = cat[0].id;
         conditions.push(eq(products.categoryId, cat[0].id));
       } else {
-        res.json({ products: [], total: 0, page, limit, brands: [] });
+        res.json({ products: [], total: 0, page, limit, brands: [], subcategories: [] });
         return;
+      }
+    }
+
+    const availableSubs = activeCategoryId
+      ? await db
+          .select()
+          .from(subcategories)
+          .where(eq(subcategories.categoryId, activeCategoryId))
+          .orderBy(asc(subcategories.sortOrder), asc(subcategories.name))
+      : await db.select().from(subcategories).orderBy(asc(subcategories.sortOrder), asc(subcategories.name));
+
+    if (subcategoryParam && subcategoryParam !== 'all') {
+      const matchedSub = availableSubs.find(
+        (s) => s.slug.toLowerCase() === subcategoryParam || s.name.toLowerCase() === subcategoryParam,
+      );
+      if (matchedSub) {
+        conditions.push(ilike(products.subcategory, matchedSub.name));
+      } else {
+        const normalized = subcategoryParam.replace(/-/g, ' ');
+        conditions.push(or(ilike(products.subcategory, subcategoryParam), ilike(products.subcategory, normalized)));
       }
     }
 
@@ -178,6 +229,7 @@ catalogRouter.get('/products', async (req, res) => {
       page,
       limit,
       brands: Array.from(brandSet).sort(),
+      subcategories: availableSubs,
     });
   } catch (error) {
     console.error('Failed to fetch products:', error);

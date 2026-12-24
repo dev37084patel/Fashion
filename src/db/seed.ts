@@ -8,8 +8,9 @@ import {
   products,
   productVariants,
   reviews,
+  subcategories,
 } from './schema.ts';
-import { SEED_BANNERS, SEED_CATEGORIES, SEED_COUPONS, SEED_PRODUCTS } from './catalog-data.ts';
+import { SEED_BANNERS, SEED_CATEGORIES, SEED_COUPONS, SEED_PRODUCTS, SEED_SUBCATEGORIES } from './catalog-data.ts';
 
 let seedPromise: Promise<void> | null = null;
 
@@ -42,6 +43,21 @@ async function runSeed() {
     if (inserted) {
       categoryMap.set(cat.slug, inserted.id);
     }
+  }
+
+  for (const sub of SEED_SUBCATEGORIES) {
+    const categoryId = categoryMap.get(sub.categorySlug);
+    if (!categoryId) continue;
+    await db
+      .insert(subcategories)
+      .values({
+        categoryId,
+        slug: sub.slug,
+        name: sub.name,
+        description: sub.description,
+        sortOrder: sub.sortOrder,
+      })
+      .onConflictDoNothing();
   }
 
   for (const item of SEED_PRODUCTS) {

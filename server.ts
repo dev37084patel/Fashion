@@ -8,6 +8,7 @@ import { catalogRouter } from './src/server/catalog.ts';
 import { commerceRouter } from './src/server/commerce.ts';
 import { aiRouter } from './src/server/ai.ts';
 import { adminRouter } from './src/server/admin.ts';
+import { authOtpRouter } from './src/server/auth-otp.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -44,12 +45,20 @@ async function startServer() {
   });
   app.use('/api/ai', aiLimiter);
 
+  const otpLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    max: 10,
+    message: { error: 'Too many OTP requests. Please wait a minute and try again.' },
+  });
+  app.use('/api/auth/otp', otpLimiter);
+
   // Health endpoint
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, service: 'kala-fashion' });
   });
 
   // REST API routers
+  app.use('/api/auth', authOtpRouter);
   app.use('/api', catalogRouter);
   app.use('/api', commerceRouter);
   app.use('/api/ai', aiRouter);

@@ -1,15 +1,28 @@
-import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { CheckCircle2, Eye, EyeOff, RefreshCw, ShieldCheck } from 'lucide-react';
 import {
+  getAuthErrorMessage,
   registerWithEmail,
+  reloadCurrentUser,
   resetPassword,
   sendVerificationEmail,
   signInWithEmail,
   signInWithGoogle,
+  signInWithOtpToken,
 } from '../lib/firebase.ts';
 import { useStore } from '../context/StoreContext.tsx';
 import { MEDIA } from '../db/catalog-data.ts';
 import { ProductVisual } from '../components/ProductCard.tsx';
+
+function getSafeNextPath(raw: string | null): string {
+  if (!raw) return '/profile';
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.includes('\\')) {
+    return '/profile';
+  }
+  return trimmed;
+}
 
 function AuthFrame({
   title,
@@ -66,24 +79,174 @@ function GoogleIcon() {
   );
 }
 
+function AlreadySignedInPanel({ nextPath }: { nextPath: string }) {
+  const { account, signOutUser } = useStore();
+  if (!account) return null;
+
+  return (
+    <AuthFrame
+      title="Already Signed In"
+      subtitle="Your KALA session is active and synced across the store."
+    >
+      <div className="space-y-5">
+        <div className="p-5 border border-neutral-200 bg-neutral-50 space-y-2">
+          <div className="flex items-center gap-2 text-xs font-medium text-neutral-950">
+            {account.role === 'admin' ? (
+              <ShieldCheck className="h-4 w-4 shrink-0" strokeWidth={1.7} />
+            ) : (
+              <CheckCircle2 className="h-4 w-4 shrink-0" strokeWidth={1.7} />
+            )}
+            <span>{account.role === 'admin' ? 'Administrator Account' : 'Authenticated Member'}</span>
+          </div>
+          <p className="text-sm text-neutral-800 break-all">{account.email}</p>
+        </div>
+        <div className="flex flex-col gap-3">
+          <Link
+            to={nextPath}
+            className="w-full py-3 text-center bg-neutral-950 text-white text-xs font-semibold tracking-wide hover:bg-neutral-800 transition-colors"
+          >
+            Continue to {nextPath === '/profile' ? 'My Account' : 'Requested Page'}
+          </Link>
+          {account.role === 'admin' && (
+            <Link
+              to="/admin"
+              className="w-full py-3 text-center border border-neutral-950 text-neutral-950 text-xs font-medium hover:bg-neutral-50 transition-colors"
+            >
+              Open Admin Studio
+            </Link>
+          )}
+          <button
+            type="button"
+            onClick={signOutUser}
+            className="w-full py-2.5 text-center text-xs text-neutral-600 underline underline-offset-4 hover:text-neutral-950 cursor-pointer"
+          >
+            Sign out and switch account
+          </button>
+        </div>
+      </div>
+    </AuthFrame>
+  );
+}
+
 export function LoginPage() {
   const navigate = useNavigate();
-  const { showToast } = useStore();
+  const [searchParams] = useSearchParams();
+  const nextPath = getSafeNextPath(searchParams.get('next'));
+  const { account, showToast } = useStore();
+
+  const [authTab, setAuthTab] = useState<'password' | 'otp'>('password');
+  const [otpDeliveryConfigured, setOtpDeliveryConfigured] = useState<boolean | null>(null);
+
+  // Shared / Password state
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+
+  // Email OTP state
+  const [otpStep, setOtpStep] = useState<'email' | 'code'>('email');
+  const [otpCode, setOtpCode] = useState('');
+  const [otpMessage, setOtpMessage] = useState('');
+
+  // Inline Forgot Password panel state
+  const [forgotOpen, setForgotOpen] = useState(false);
+  const [forgotEmail, setForgotEmail] = useState('');
+  const [forgotSent, setForgotSent] = useState(false);
+
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  useEffect(() => {
+    let active = true;
+    fetch('/api/auth/status')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { otpEmailDeliveryConfigured?: boolean } | null) => {
+        if (!active || !d) return;
+        const configured = Boolean(d.otpEmailDeliveryConfigured);
+        setOtpDeliveryConfigured(configured);
+        if (configured) setAuthTab('otp');
+      })
+      .catch(() => {
+        if (active) setOtpDeliveryConfigured(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  if (account) {
+    return <AlreadySignedInPanel nextPath={nextPath} />;
+  }
+
+  const handleRequestOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setOtpMessage('');
+    setLoading(true);
+    try {
+      const res = await fetch('/api/auth/otp/request', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: email.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? 'Could not request login code.');
+      setOtpDeliveryConfigured(data.deliveryConfigured !== false);
+      setOtpMessage(data.message ?? 'If configured, a 6-digit login code has been sent to your email.');
+      setOtpStep('code');
+    } catch (err) {
+      setError(getAuthErrorMessage(err, 'Unable to send OTP.'));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleVerifyOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setLoading(true);
+    try {
+      const res = await fetch('/api/auth/otp/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: email.trim(), code: otpCode.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.customToken) throw new Error(data.error ?? 'Invalid or expired OTP code.');
+      await signInWithOtpToken(data.customToken);
+      showToast('Signed in securely with Email OTP.', 'success');
+      navigate(nextPath, { replace: true });
+    } catch (err) {
+      setError(getAuthErrorMessage(err, 'OTP verification failed.'));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setLoading(true);
     try {
       await signInWithEmail(email.trim(), password);
       showToast('Welcome back to KALA.', 'success');
-      navigate('/profile');
+      navigate(nextPath, { replace: true });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to sign in.');
+      setError(getAuthErrorMessage(err, 'Unable to sign in.'));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleInlineForgot = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setLoading(true);
+    try {
+      await resetPassword((forgotEmail || email).trim());
+      setForgotSent(true);
+      showToast('Password reset link dispatched.', 'success');
+    } catch (err) {
+      setError(getAuthErrorMessage(err, 'Unable to send password reset email.'));
     } finally {
       setLoading(false);
     }
@@ -95,17 +258,21 @@ export function LoginPage() {
     try {
       await signInWithGoogle();
       showToast('Signed in with Google.', 'success');
-      navigate('/profile');
+      navigate(nextPath, { replace: true });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Google sign-in was cancelled or failed.');
+      setError(getAuthErrorMessage(err, 'Google sign-in was cancelled or failed.'));
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <AuthFrame title="Sign In" subtitle="Access your wardrobe, saved bags, orders, and styling profile.">
-      {error && <p className="mb-4 p-3 bg-neutral-100 border border-neutral-900 text-xs text-neutral-950">{error}</p>}
+    <AuthFrame title="Sign In" subtitle="Access your wardrobe with Google, Password, or Email OTP.">
+      {error && (
+        <p role="alert" className="mb-4 p-3 bg-neutral-100 border border-neutral-900 text-xs text-neutral-950 leading-relaxed">
+          {error}
+        </p>
+      )}
 
       <button
         type="button"
@@ -126,45 +293,223 @@ export function LoginPage() {
         <span className="h-px flex-1 bg-neutral-200" />
       </div>
 
-      <form onSubmit={handleSubmit} className="space-y-4">
-        <div>
-          <label className="block text-xs text-neutral-600 mb-1.5">Email Address</label>
-          <input
-            type="email"
-            required
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            className="w-full px-3.5 py-2.5 border border-neutral-300 text-sm outline-none focus:border-neutral-950"
-          />
-        </div>
-        <div>
-          <label className="block text-xs text-neutral-600 mb-1.5">Password</label>
-          <input
-            type="password"
-            required
-            minLength={6}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            className="w-full px-3.5 py-2.5 border border-neutral-300 text-sm outline-none focus:border-neutral-950"
-          />
-        </div>
-        <div className="flex justify-end">
-          <Link to="/forgot-password" className="text-xs text-neutral-600 hover:text-neutral-950 underline underline-offset-4">
-            Forgot password?
-          </Link>
-        </div>
+      {/* Mode Switch Tabs */}
+      <div className="grid grid-cols-2 border border-neutral-300 mb-5">
         <button
-          type="submit"
-          disabled={loading}
-          className="w-full py-3 bg-neutral-950 text-white text-xs font-semibold tracking-wide hover:bg-neutral-800 transition-colors cursor-pointer disabled:opacity-50"
+          type="button"
+          onClick={() => {
+            setAuthTab('password');
+            setError('');
+          }}
+          className={`py-2.5 text-xs font-medium transition-colors cursor-pointer ${
+            authTab === 'password' ? 'bg-neutral-950 text-white' : 'bg-white text-neutral-700 hover:text-neutral-950'
+          }`}
         >
-          {loading ? 'Signing in...' : 'Sign In with Email'}
+          Password Login
         </button>
-      </form>
+        <button
+          type="button"
+          onClick={() => {
+            setAuthTab('otp');
+            setForgotOpen(false);
+            setError('');
+          }}
+          className={`py-2.5 text-xs font-medium transition-colors cursor-pointer ${
+            authTab === 'otp' ? 'bg-neutral-950 text-white' : 'bg-white text-neutral-700 hover:text-neutral-950'
+          }`}
+        >
+          Email OTP Login
+        </button>
+      </div>
+
+      {authTab === 'otp' ? (
+        otpStep === 'email' ? (
+          <form onSubmit={handleRequestOtp} className="space-y-4">
+            {otpDeliveryConfigured === false && (
+              <div className="p-3 border border-neutral-300 bg-neutral-50 text-[11px] text-neutral-700 leading-relaxed">
+                Inbox email delivery is not configured yet (missing <span className="font-mono">RESEND_API_KEY</span>). Use <strong>Continue with Google</strong> or <strong>Password Login</strong> for immediate access.
+              </div>
+            )}
+            <div>
+              <label className="block text-xs text-neutral-600 mb-1.5">Email Address</label>
+              <input
+                type="email"
+                required
+                autoComplete="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@example.com"
+                className="w-full px-3.5 py-2.5 border border-neutral-300 text-sm outline-none focus:border-neutral-950"
+              />
+            </div>
+            <p className="text-[11px] text-neutral-500 leading-relaxed">
+              We will generate a one-time 6-digit login code valid for 10 minutes.
+            </p>
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full py-3 bg-neutral-950 text-white text-xs font-semibold tracking-wide hover:bg-neutral-800 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              {loading ? 'Sending code...' : 'Send 6-Digit Email OTP'}
+            </button>
+          </form>
+        ) : (
+          <form onSubmit={handleVerifyOtp} className="space-y-4">
+            {otpMessage && (
+              <div
+                className={`p-3 border text-xs leading-relaxed ${
+                  otpDeliveryConfigured ? 'border-neutral-300 bg-neutral-50 text-neutral-800' : 'border-neutral-900 bg-neutral-100 text-neutral-950'
+                }`}
+              >
+                {otpMessage}
+              </div>
+            )}
+            <div>
+              <div className="flex justify-between items-center mb-1.5">
+                <label className="block text-xs text-neutral-600">6-Digit OTP for {email}</label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOtpStep('email');
+                    setOtpCode('');
+                    setOtpMessage('');
+                    setError('');
+                  }}
+                  className="text-[11px] text-neutral-600 underline underline-offset-4 cursor-pointer"
+                >
+                  Change email
+                </button>
+              </div>
+              <input
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                pattern="[0-9]{6}"
+                maxLength={6}
+                required
+                value={otpCode}
+                onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                placeholder="000000"
+                className="w-full px-3.5 py-2.5 border border-neutral-300 text-center tracking-[0.5em] font-mono text-lg outline-none focus:border-neutral-950"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={loading || otpCode.length !== 6}
+              className="w-full py-3 bg-neutral-950 text-white text-xs font-semibold tracking-wide hover:bg-neutral-800 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              {loading ? 'Verifying...' : 'Verify OTP & Sign In'}
+            </button>
+            <button
+              type="button"
+              onClick={handleRequestOtp}
+              disabled={loading}
+              className="w-full text-center text-xs text-neutral-600 underline underline-offset-4 hover:text-neutral-950 cursor-pointer"
+            >
+              Resend code
+            </button>
+          </form>
+        )
+      ) : (
+        <div className="space-y-4">
+          <form onSubmit={handlePasswordSubmit} className="space-y-4">
+            <div>
+              <label className="block text-xs text-neutral-600 mb-1.5">Email Address</label>
+              <input
+                type="email"
+                required
+                autoComplete="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@example.com"
+                className="w-full px-3.5 py-2.5 border border-neutral-300 text-sm outline-none focus:border-neutral-950"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-neutral-600 mb-1.5">Password</label>
+              <div className="relative">
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  minLength={6}
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="w-full pl-3.5 pr-10 py-2.5 border border-neutral-300 text-sm outline-none focus:border-neutral-950"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-neutral-500 hover:text-neutral-950 cursor-pointer"
+                >
+                  {showPassword ? <EyeOff className="h-4 w-4" strokeWidth={1.6} /> : <Eye className="h-4 w-4" strokeWidth={1.6} />}
+                </button>
+              </div>
+            </div>
+            <div className="flex items-center justify-between text-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  setForgotOpen((v) => !v);
+                  setForgotEmail(email);
+                  setForgotSent(false);
+                }}
+                className="text-neutral-700 hover:text-neutral-950 underline underline-offset-4 cursor-pointer"
+              >
+                {forgotOpen ? 'Hide reset form' : 'Forgot password?'}
+              </button>
+              <Link to="/forgot-password" className="text-neutral-500 hover:text-neutral-950">
+                Full reset page
+              </Link>
+            </div>
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full py-3 bg-neutral-950 text-white text-xs font-semibold tracking-wide hover:bg-neutral-800 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              {loading ? 'Signing in...' : 'Sign In with Password'}
+            </button>
+          </form>
+
+          {/* Inline Forgot Password Panel directly inside Login Page */}
+          {forgotOpen && (
+            <form onSubmit={handleInlineForgot} className="p-4 bg-neutral-50 border border-neutral-200 space-y-3">
+              <p className="text-xs font-semibold text-neutral-950">Reset your password</p>
+              {forgotSent ? (
+                <p className="text-xs text-neutral-700 leading-relaxed">
+                  If an account exists for <strong>{forgotEmail || email}</strong>, a password reset link has been sent to that email.
+                </p>
+              ) : (
+                <>
+                  <input
+                    type="email"
+                    required
+                    value={forgotEmail}
+                    onChange={(e) => setForgotEmail(e.target.value)}
+                    placeholder="Enter registered email"
+                    className="w-full px-3 py-2 border border-neutral-300 bg-white text-xs outline-none focus:border-neutral-950"
+                  />
+                  <button
+                    type="submit"
+                    disabled={loading}
+                    className="w-full py-2 border border-neutral-950 bg-white text-neutral-950 text-xs font-medium hover:bg-neutral-950 hover:text-white transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    {loading ? 'Sending...' : 'Send Password Reset Link'}
+                  </button>
+                </>
+              )}
+            </form>
+          )}
+        </div>
+      )}
 
       <p className="mt-8 text-xs text-neutral-600 text-center">
         New to KALA?{' '}
-        <Link to="/register" className="font-medium text-neutral-950 underline underline-offset-4">
+        <Link
+          to={nextPath !== '/profile' ? `/register?next=${encodeURIComponent(nextPath)}` : '/register'}
+          className="font-medium text-neutral-950 underline underline-offset-4"
+        >
           Create an account
         </Link>
       </p>
@@ -174,13 +519,21 @@ export function LoginPage() {
 
 export function RegisterPage() {
   const navigate = useNavigate();
-  const { showToast } = useStore();
+  const [searchParams] = useSearchParams();
+  const nextPath = getSafeNextPath(searchParams.get('next'));
+  const { account, showToast } = useStore();
+
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
+  if (account) {
+    return <AlreadySignedInPanel nextPath={nextPath} />;
+  }
 
   const handleGoogle = async () => {
     setError('');
@@ -188,9 +541,9 @@ export function RegisterPage() {
     try {
       await signInWithGoogle();
       showToast('Account connected with Google.', 'success');
-      navigate('/profile');
+      navigate(nextPath, { replace: true });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Google sign-in was cancelled or failed.');
+      setError(getAuthErrorMessage(err, 'Google sign-in was cancelled or failed.'));
     } finally {
       setLoading(false);
     }
@@ -207,9 +560,9 @@ export function RegisterPage() {
     try {
       await registerWithEmail(name, email.trim(), password);
       showToast('Account created. Check your inbox for verification.', 'success');
-      navigate('/verify-email');
+      navigate(nextPath !== '/profile' ? `/verify-email?next=${encodeURIComponent(nextPath)}` : '/verify-email', { replace: true });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to register.');
+      setError(getAuthErrorMessage(err, 'Unable to register.'));
     } finally {
       setLoading(false);
     }
@@ -217,7 +570,11 @@ export function RegisterPage() {
 
   return (
     <AuthFrame title="Create Account" subtitle="Join KALA for persistent carts, AI styling memory, and express checkout.">
-      {error && <p className="mb-4 p-3 bg-neutral-100 border border-neutral-900 text-xs text-neutral-950">{error}</p>}
+      {error && (
+        <p role="alert" className="mb-4 p-3 bg-neutral-100 border border-neutral-900 text-xs text-neutral-950 leading-relaxed">
+          {error}
+        </p>
+      )}
 
       <button
         type="button"
@@ -244,6 +601,7 @@ export function RegisterPage() {
           <input
             type="text"
             required
+            autoComplete="name"
             value={name}
             onChange={(e) => setName(e.target.value)}
             className="w-full px-3.5 py-2.5 border border-neutral-300 text-sm outline-none focus:border-neutral-950"
@@ -254,6 +612,7 @@ export function RegisterPage() {
           <input
             type="email"
             required
+            autoComplete="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             className="w-full px-3.5 py-2.5 border border-neutral-300 text-sm outline-none focus:border-neutral-950"
@@ -261,21 +620,33 @@ export function RegisterPage() {
         </div>
         <div>
           <label className="block text-xs text-neutral-600 mb-1.5">Password (min 6 characters)</label>
-          <input
-            type="password"
-            required
-            minLength={6}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            className="w-full px-3.5 py-2.5 border border-neutral-300 text-sm outline-none focus:border-neutral-950"
-          />
+          <div className="relative">
+            <input
+              type={showPassword ? 'text' : 'password'}
+              required
+              minLength={6}
+              autoComplete="new-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="w-full pl-3.5 pr-10 py-2.5 border border-neutral-300 text-sm outline-none focus:border-neutral-950"
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassword((v) => !v)}
+              aria-label={showPassword ? 'Hide password' : 'Show password'}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-neutral-500 hover:text-neutral-950 cursor-pointer"
+            >
+              {showPassword ? <EyeOff className="h-4 w-4" strokeWidth={1.6} /> : <Eye className="h-4 w-4" strokeWidth={1.6} />}
+            </button>
+          </div>
         </div>
         <div>
           <label className="block text-xs text-neutral-600 mb-1.5">Confirm Password</label>
           <input
-            type="password"
+            type={showPassword ? 'text' : 'password'}
             required
             minLength={6}
+            autoComplete="new-password"
             value={confirm}
             onChange={(e) => setConfirm(e.target.value)}
             className="w-full px-3.5 py-2.5 border border-neutral-300 text-sm outline-none focus:border-neutral-950"
@@ -292,7 +663,10 @@ export function RegisterPage() {
 
       <p className="mt-8 text-xs text-neutral-600 text-center">
         Already registered?{' '}
-        <Link to="/login" className="font-medium text-neutral-950 underline underline-offset-4">
+        <Link
+          to={nextPath !== '/profile' ? `/login?next=${encodeURIComponent(nextPath)}` : '/login'}
+          className="font-medium text-neutral-950 underline underline-offset-4"
+        >
           Sign in
         </Link>
       </p>
@@ -314,7 +688,7 @@ export function ForgotPasswordPage() {
       await resetPassword(email.trim());
       setSent(true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to send reset email.');
+      setError(getAuthErrorMessage(err, 'Unable to send reset email.'));
     } finally {
       setLoading(false);
     }
@@ -333,12 +707,13 @@ export function ForgotPasswordPage() {
         </div>
       ) : (
         <form onSubmit={handleSubmit} className="space-y-4">
-          {error && <p className="p-3 bg-neutral-100 border border-neutral-900 text-xs">{error}</p>}
+          {error && <p role="alert" className="p-3 bg-neutral-100 border border-neutral-900 text-xs">{error}</p>}
           <div>
             <label className="block text-xs text-neutral-600 mb-1.5">Email Address</label>
             <input
               type="email"
               required
+              autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               className="w-full px-3.5 py-2.5 border border-neutral-300 text-sm outline-none focus:border-neutral-950"
@@ -347,7 +722,7 @@ export function ForgotPasswordPage() {
           <button
             type="submit"
             disabled={loading}
-            className="w-full py-3 bg-neutral-950 text-white text-xs font-semibold tracking-wide cursor-pointer"
+            className="w-full py-3 bg-neutral-950 text-white text-xs font-semibold tracking-wide cursor-pointer disabled:opacity-50"
           >
             {loading ? 'Sending...' : 'Send Reset Link'}
           </button>
@@ -361,18 +736,41 @@ export function ForgotPasswordPage() {
 }
 
 export function VerifyEmailPage() {
-  const { firebaseUser, showToast } = useStore();
+  const [searchParams] = useSearchParams();
+  const nextPath = getSafeNextPath(searchParams.get('next'));
+  const { firebaseUser, refreshAccount, showToast } = useStore();
   const [sending, setSending] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [verifiedNow, setVerifiedNow] = useState(false);
+
+  const isVerified = verifiedNow || Boolean(firebaseUser?.emailVerified);
 
   const handleResend = async () => {
     setSending(true);
     try {
       await sendVerificationEmail();
       showToast('Verification email sent.', 'success');
-    } catch {
-      showToast('Sign in first to resend verification.', 'error');
+    } catch (err) {
+      showToast(getAuthErrorMessage(err, 'Sign in first to resend verification.'), 'error');
     } finally {
       setSending(false);
+    }
+  };
+
+  const handleRefresh = async () => {
+    setChecking(true);
+    try {
+      const ok = await reloadCurrentUser();
+      setVerifiedNow(ok);
+      await refreshAccount();
+      showToast(
+        ok ? 'Email verified successfully.' : 'Not verified yet. Click the link in your email first.',
+        ok ? 'success' : 'neutral',
+      );
+    } catch {
+      showToast('Could not check verification status.', 'error');
+    } finally {
+      setChecking(false);
     }
   };
 
@@ -382,9 +780,12 @@ export function VerifyEmailPage() {
       subtitle="Verify your email address to unlock full order notifications and account security."
     >
       <div className="space-y-5 text-sm text-neutral-700">
-        {firebaseUser?.emailVerified ? (
-          <div className="p-4 border border-neutral-900 bg-neutral-50">
-            Your email <strong>{firebaseUser.email}</strong> is verified.
+        {isVerified ? (
+          <div className="p-4 border border-neutral-900 bg-neutral-50 flex items-center gap-3">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-neutral-950" strokeWidth={1.8} />
+            <span>
+              Your email <strong>{firebaseUser?.email}</strong> is verified.
+            </span>
           </div>
         ) : (
           <div className="p-4 border border-neutral-200 bg-neutral-50 space-y-2">
@@ -394,23 +795,34 @@ export function VerifyEmailPage() {
                 : 'Sign in with your account to trigger email verification.'}
             </p>
             <p className="text-xs text-neutral-500">
-              After clicking the link in your inbox, refresh this page to continue.
+              After clicking the link in your inbox, tap &ldquo;I&apos;ve Verified&rdquo; below to update your account immediately.
             </p>
           </div>
         )}
         <div className="flex flex-wrap gap-3">
-          {firebaseUser && !firebaseUser.emailVerified && (
-            <button
-              type="button"
-              onClick={handleResend}
-              disabled={sending}
-              className="px-5 py-2.5 bg-neutral-950 text-white text-xs font-medium cursor-pointer"
-            >
-              {sending ? 'Sending...' : 'Resend Verification Email'}
-            </button>
+          {firebaseUser && !isVerified && (
+            <>
+              <button
+                type="button"
+                onClick={handleRefresh}
+                disabled={checking}
+                className="px-5 py-2.5 bg-neutral-950 text-white text-xs font-medium cursor-pointer inline-flex items-center gap-2 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${checking ? 'animate-spin' : ''}`} strokeWidth={1.6} />
+                {checking ? 'Checking...' : "I've Verified"}
+              </button>
+              <button
+                type="button"
+                onClick={handleResend}
+                disabled={sending}
+                className="px-5 py-2.5 border border-neutral-300 text-xs font-medium hover:border-neutral-950 cursor-pointer disabled:opacity-50"
+              >
+                {sending ? 'Sending...' : 'Resend Link'}
+              </button>
+            </>
           )}
-          <Link to="/profile" className="px-5 py-2.5 border border-neutral-950 text-xs font-medium">
-            Go to Account
+          <Link to={nextPath} className="px-5 py-2.5 border border-neutral-950 text-xs font-medium hover:bg-neutral-50">
+            {nextPath === '/profile' ? 'Go to Account' : 'Continue'}
           </Link>
         </div>
       </div>

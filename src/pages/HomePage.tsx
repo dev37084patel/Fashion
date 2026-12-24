@@ -109,15 +109,15 @@ export function HomePage() {
           <div className="flex items-start gap-3">
             <ShieldCheck className="h-4 w-4 text-neutral-950 shrink-0 mt-0.5" strokeWidth={1.5} />
             <div>
-              <p className="font-semibold text-neutral-950">Flexible INR Checkout</p>
-              <p className="text-neutral-500 mt-0.5">UPI / QR, Bank Transfer, COD, and Stripe.</p>
+              <p className="font-semibold text-neutral-950">Multi-Method Checkout</p>
+              <p className="text-neutral-500 mt-0.5">UPI, Bank Transfer, Stripe, Razorpay & COD.</p>
             </div>
           </div>
           <div className="flex items-start gap-3">
             <Sparkles className="h-4 w-4 text-neutral-950 shrink-0 mt-0.5" strokeWidth={1.5} />
             <div>
-              <p className="font-semibold text-neutral-950">Google Sign-In & AI Styling</p>
-              <p className="text-neutral-500 mt-0.5">One-click access to saved bags and outfits.</p>
+              <p className="font-semibold text-neutral-950">Email OTP, Google & AI Styling</p>
+              <p className="text-neutral-500 mt-0.5">Country-wise pricing across 8 currencies.</p>
             </div>
           </div>
         </div>
@@ -133,7 +133,7 @@ export function HomePage() {
             </h2>
           </div>
           <Link to="/shop" className="text-xs font-medium text-neutral-900 hover:underline underline-offset-4 inline-flex items-center gap-1.5">
-            Explore all 25 pieces
+            View entire catalog
             <ArrowRight className="h-3.5 w-3.5" />
           </Link>
         </div>
@@ -152,7 +152,7 @@ export function HomePage() {
             <Link key={cat.slug} to={`/${cat.slug}`} className="group block">
               <div className="aspect-[3/4] overflow-hidden bg-neutral-100">
                 <ProductVisual
-                  src={cat.heroImageUrl}
+                  src={cat.heroImageUrl ?? cat.heroImage ?? MEDIA.women}
                   alt={`${cat.name} collection`}
                   focalPosition={cat.slug === 'footwear' || cat.slug === 'accessories' ? '50% 50%' : '50% 18%'}
                   className="group-hover:scale-[1.04]"

@@ -1,51 +1,140 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Copy, Package, Trash2 } from 'lucide-react';
-import type { Address, NotificationItem, OrderRecord } from '../types/store.ts';
-import { formatInr } from '../lib/format.ts';
+import type { Address, CategoryOrderBreakdown, NotificationItem, OrderRecord } from '../types/store.ts';
 import { useStore } from '../context/StoreContext.tsx';
 import { authFetch } from '../lib/firebase.ts';
 import { MEDIA } from '../db/catalog-data.ts';
 import { ProductVisual } from '../components/ProductCard.tsx';
 
 function RequireSignInPrompt() {
+  const location = useLocation();
+  const next = `${location.pathname}${location.search}`;
   return (
     <div className="max-w-xl mx-auto px-5 py-24 text-center space-y-4">
       <h1 className="font-display text-4xl">Sign in required</h1>
       <p className="text-sm text-neutral-600">Access your personal orders, addresses, and notifications securely.</p>
-      <Link to="/login" className="inline-block px-6 py-3 bg-neutral-950 text-white text-xs font-medium">Sign In</Link>
+      <Link
+        to={`/login?next=${encodeURIComponent(next)}`}
+        className="inline-block px-6 py-3 bg-neutral-950 text-white text-xs font-medium"
+      >
+        Sign In
+      </Link>
     </div>
   );
 }
 
+const DEFAULT_CATEGORIES: CategoryOrderBreakdown[] = [
+  { slug: 'men', name: 'Men', ordersCount: 0, unitsSold: 0, revenueInr: 0 },
+  { slug: 'women', name: 'Women', ordersCount: 0, unitsSold: 0, revenueInr: 0 },
+  { slug: 'kids', name: 'Kids', ordersCount: 0, unitsSold: 0, revenueInr: 0 },
+  { slug: 'footwear', name: 'Footwear', ordersCount: 0, unitsSold: 0, revenueInr: 0 },
+  { slug: 'accessories', name: 'Accessories', ordersCount: 0, unitsSold: 0, revenueInr: 0 },
+];
+
 export function OrdersPage() {
-  const { account } = useStore();
+  const { account, authLoading, formatPrice } = useStore();
   const [orders, setOrders] = useState<OrderRecord[]>([]);
+  const [breakdown, setBreakdown] = useState<CategoryOrderBreakdown[]>(DEFAULT_CATEGORIES);
+  const [activeCategory, setActiveCategory] = useState<string>('all');
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     if (!account) return;
-    authFetch('/api/orders')
+    let active = true;
+    setLoading(true);
+    const qs = activeCategory === 'all' ? '' : `?category=${encodeURIComponent(activeCategory)}`;
+    authFetch(`/api/orders${qs}`)
       .then((r) => r.json())
-      .then((d) => setOrders(d.orders ?? []))
-      .finally(() => setLoading(false));
-  }, [account]);
+      .then((d) => {
+        if (!active) return;
+        setOrders(d.orders ?? []);
+        if (Array.isArray(d.categoryBreakdown) && d.categoryBreakdown.length > 0) {
+          setBreakdown(d.categoryBreakdown);
+        }
+      })
+      .finally(() => active && setLoading(false));
+    return () => {
+      active = false;
+    };
+  }, [account, activeCategory]);
 
+  if (authLoading) return <div className="py-24 text-center text-sm text-neutral-500">Checking session...</div>;
   if (!account) return <RequireSignInPrompt />;
 
   return (
-    <div className="max-w-[1200px] mx-auto px-5 md:px-10 py-12 md:py-16">
-      <h1 className="font-display text-4xl md:text-5xl font-normal pb-8 border-b border-neutral-200">My Orders</h1>
+    <div className="max-w-[1200px] mx-auto px-5 md:px-10 py-12 md:py-16 space-y-8">
+      <div className="pb-8 border-b border-neutral-200 flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="text-xs text-neutral-500 uppercase tracking-[0.16em] mb-2">Order History</p>
+          <h1 className="font-display text-4xl md:text-5xl font-normal">My Orders</h1>
+        </div>
+        <span className="text-xs text-neutral-500 tabular-nums">{orders.length} shown</span>
+      </div>
+
+      {/* Category-Wise Order Summary Cards & Filter Tabs */}
+      <div className="space-y-4">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+          <button
+            type="button"
+            onClick={() => setActiveCategory('all')}
+            className={`p-4 text-left border transition-colors cursor-pointer ${
+              activeCategory === 'all'
+                ? 'bg-neutral-950 text-white border-neutral-950'
+                : 'border-neutral-200 hover:border-neutral-950 bg-white'
+            }`}
+          >
+            <p className={`text-[11px] uppercase tracking-wide ${activeCategory === 'all' ? 'text-neutral-300' : 'text-neutral-500'}`}>
+              All Orders
+            </p>
+            <p className="mt-1.5 text-lg font-semibold tabular-nums">
+              {breakdown.reduce((sum, b) => sum + b.unitsSold, 0)} units
+            </p>
+          </button>
+          {breakdown.map((cat) => {
+            const selected = activeCategory === cat.slug;
+            return (
+              <button
+                key={cat.slug}
+                type="button"
+                onClick={() => setActiveCategory(cat.slug)}
+                className={`p-4 text-left border transition-colors cursor-pointer ${
+                  selected
+                    ? 'bg-neutral-950 text-white border-neutral-950'
+                    : 'border-neutral-200 hover:border-neutral-950 bg-white'
+                }`}
+              >
+                <p className={`text-[11px] uppercase tracking-wide ${selected ? 'text-neutral-300' : 'text-neutral-500'}`}>
+                  {cat.name}
+                </p>
+                <p className="mt-1.5 text-lg font-semibold tabular-nums">
+                  {cat.ordersCount} {cat.ordersCount === 1 ? 'order' : 'orders'}
+                </p>
+                <p className={`text-[11px] tabular-nums mt-0.5 ${selected ? 'text-neutral-300' : 'text-neutral-500'}`}>
+                  {formatPrice(cat.revenueInr)}
+                </p>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       {loading ? (
         <p className="py-12 text-sm text-neutral-500">Loading order history...</p>
       ) : orders.length === 0 ? (
         <div className="py-20 text-center space-y-4">
           <Package className="h-9 w-9 mx-auto text-neutral-300" strokeWidth={1.2} />
-          <p className="text-sm text-neutral-600">You have not placed any orders yet.</p>
-          <Link to="/shop" className="inline-block px-6 py-3 bg-neutral-950 text-white text-xs font-medium">Start Shopping</Link>
+          <p className="text-sm text-neutral-600">
+            {activeCategory === 'all'
+              ? 'You have not placed any orders yet.'
+              : `No orders found in the ${activeCategory} category.`}
+          </p>
+          <Link to={activeCategory === 'all' ? '/shop' : `/${activeCategory}`} className="inline-block px-6 py-3 bg-neutral-950 text-white text-xs font-medium">
+            {activeCategory === 'all' ? 'Start Shopping' : `Explore ${activeCategory}`}
+          </Link>
         </div>
       ) : (
-        <div className="mt-8 space-y-6">
+        <div className="space-y-6">
           {orders.map((order) => (
             <article key={order.id} className="border border-neutral-200 p-6 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-neutral-100 text-xs">
@@ -53,16 +142,22 @@ export function OrdersPage() {
                   <span><strong className="text-neutral-500 font-normal">Order </strong><span className="font-mono">{order.orderNumber}</span></span>
                   <span><strong className="text-neutral-500 font-normal">Placed </strong>{new Date(order.createdAt).toLocaleDateString('en-IN')}</span>
                   <span className="uppercase font-medium text-neutral-900">{order.status.replace(/_/g, ' ')}</span>
+                  <span className="uppercase text-neutral-500">{order.paymentMethod.replace(/_/g, ' ')}</span>
                 </div>
-                <span className="font-semibold tabular-nums text-sm">{formatInr(order.totalInr)}</span>
+                <span className="font-semibold tabular-nums text-sm">{formatPrice(order.totalInr)}</span>
               </div>
               <div className="flex flex-wrap items-center justify-between gap-4">
-                <div className="space-y-1 text-sm">
+                <div className="space-y-1.5 text-sm">
                   {(order.items ?? []).map((it) => (
-                    <p key={it.id} className="text-neutral-700">{it.productName} × {it.quantity} ({it.size})</p>
+                    <p key={it.id} className="text-neutral-700">
+                      <span className="text-[11px] uppercase tracking-wide text-neutral-400 mr-2">
+                        {it.categoryName ?? 'General'}
+                      </span>
+                      {it.productName} × {it.quantity} ({it.size})
+                    </p>
                   ))}
                 </div>
-                <Link to={`/track-order/${order.orderNumber}`} className="px-4 py-2 border border-neutral-950 text-xs font-medium hover:bg-neutral-950 hover:text-white transition-colors">
+                <Link to={`/track-order/${order.orderNumber}`} className="px-4 py-2 border border-neutral-950 text-xs font-medium hover:bg-neutral-950 hover:text-white transition-colors whitespace-nowrap">
                   Track Order
                 </Link>
               </div>
@@ -78,7 +173,7 @@ const TIMELINE_STEPS = ['pending_payment', 'confirmed', 'packed', 'shipped', 'ou
 
 export function TrackOrderPage() {
   const { orderNumber: paramNo } = useParams<{ orderNumber?: string }>();
-  const { account } = useStore();
+  const { account, authLoading } = useStore();
   const navigate = useNavigate();
   const [inputNo, setInputNo] = useState(paramNo ?? '');
   const [order, setOrder] = useState<OrderRecord | null>(null);
@@ -93,6 +188,7 @@ export function TrackOrderPage() {
       .catch((err) => setError(err instanceof Error ? err.message : 'Unable to locate order.'));
   }, [paramNo, account]);
 
+  if (authLoading) return <div className="py-24 text-center text-sm text-neutral-500">Checking session...</div>;
   if (!account) return <RequireSignInPrompt />;
 
   const activeIdx = order ? Math.max(0, TIMELINE_STEPS.indexOf(order.status)) : -1;
@@ -156,7 +252,7 @@ export function TrackOrderPage() {
 }
 
 export function ProfilePage() {
-  const { account, profile, refreshAccount, signOutUser, showToast } = useStore();
+  const { account, profile, authLoading, refreshAccount, signOutUser, showToast } = useStore();
   const [fullName, setFullName] = useState(profile?.fullName ?? '');
   const [phone, setPhone] = useState(profile?.phone ?? '');
   const [preferredSize, setPreferredSize] = useState(profile?.preferredSize ?? 'M');
@@ -176,6 +272,7 @@ export function ProfilePage() {
     }
   }, [profile]);
 
+  if (authLoading) return <div className="py-24 text-center text-sm text-neutral-500">Checking session...</div>;
   if (!account) return <RequireSignInPrompt />;
 
   const handleSave = async (e: React.FormEvent) => {
@@ -210,7 +307,16 @@ export function ProfilePage() {
             {account.role === 'admin' ? 'Administrator Account' : 'Client Account'}
           </p>
           <h1 className="font-display text-4xl md:text-5xl font-normal">My Profile</h1>
-          <p className="text-sm text-neutral-600 mt-1">{account.email}</p>
+          <p className="text-sm text-neutral-600 mt-1 flex flex-wrap items-center gap-3">
+            <span>{account.email}</span>
+            {account.emailVerified ? (
+              <span className="text-[11px] uppercase tracking-wider text-neutral-500">Verified</span>
+            ) : (
+              <Link to="/verify-email" className="text-[11px] uppercase tracking-wider text-neutral-950 underline underline-offset-4">
+                Verify email
+              </Link>
+            )}
+          </p>
         </div>
         <button type="button" onClick={signOutUser} className="px-5 py-2.5 border border-neutral-950 text-xs font-medium cursor-pointer">
           Sign Out
@@ -271,7 +377,7 @@ export function ProfilePage() {
 }
 
 export function AddressesPage() {
-  const { account, showToast } = useStore();
+  const { account, authLoading, showToast } = useStore();
   const [list, setList] = useState<Address[]>([]);
   const [form, setForm] = useState({ label: 'Home', recipientName: '', phone: '', line1: '', city: '', state: '', postalCode: '', isDefault: true });
 
@@ -283,6 +389,7 @@ export function AddressesPage() {
     if (account) load();
   }, [account]);
 
+  if (authLoading) return <div className="py-24 text-center text-sm text-neutral-500">Checking session...</div>;
   if (!account) return <RequireSignInPrompt />;
 
   const handleAdd = async (e: React.FormEvent) => {
@@ -341,7 +448,7 @@ export function AddressesPage() {
 }
 
 export function NotificationsPage() {
-  const { account } = useStore();
+  const { account, authLoading } = useStore();
   const [items, setItems] = useState<NotificationItem[]>([]);
 
   const load = () => {
@@ -352,6 +459,7 @@ export function NotificationsPage() {
     if (account) load();
   }, [account]);
 
+  if (authLoading) return <div className="py-24 text-center text-sm text-neutral-500">Checking session...</div>;
   if (!account) return <RequireSignInPrompt />;
 
   return (
@@ -392,7 +500,7 @@ export function NotificationsPage() {
 }
 
 export function OffersPage() {
-  const { showToast } = useStore();
+  const { showToast, formatPrice } = useStore();
   const [coupons, setCoupons] = useState<Array<{ id: number; code: string; description: string; minOrderInr: number }>>([]);
 
   useEffect(() => {
@@ -411,7 +519,7 @@ export function OffersPage() {
             <div>
               <p className="font-mono text-xl font-semibold tracking-wider">{c.code}</p>
               <p className="mt-2.5 text-sm text-neutral-600">{c.description}</p>
-              <p className="mt-3 text-xs text-neutral-500 tabular-nums">Min. order {formatInr(c.minOrderInr)}</p>
+              <p className="mt-3 text-xs text-neutral-500 tabular-nums">Min. order {formatPrice(c.minOrderInr)}</p>
             </div>
             <button
               type="button"

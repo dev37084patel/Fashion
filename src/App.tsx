@@ -11,7 +11,7 @@ import { ProductListingPage, SearchPage } from './pages/CatalogPages.tsx';
 import { ProductDetailPage } from './pages/ProductDetailPage.tsx';
 import { ForgotPasswordPage, LoginPage, RegisterPage, VerifyEmailPage } from './pages/AuthPages.tsx';
 import { AiStylistPage, VirtualTryOnPage } from './pages/AiPages.tsx';
-import { CartPage, CheckoutPage, OrderSuccessPage, PaymentPage, WishlistPage } from './pages/CommercePages.tsx';
+import { CartPage, CheckoutPage, OrderReviewPage, OrderSuccessPage, PaymentPage, WishlistPage } from './pages/CommercePages.tsx';
 import {
   AboutPage,
   AddressesPage,
@@ -22,7 +22,8 @@ import {
   ProfilePage,
   TrackOrderPage,
 } from './pages/AccountPages.tsx';
-import { AdminDashboardPage, AdminProductsPage } from './pages/AdminPages.tsx';
+import { ReturnsPolicyPage, SiteDirectoryPage, SizeGuidePage } from './pages/InfoPages.tsx';
+import { AdminCategoriesPage, AdminCategoryOrdersPage, AdminDashboardPage, AdminProductsPage } from './pages/AdminPages.tsx';
 
 function ScrollToTop() {
   const { pathname } = useLocation();
@@ -64,14 +65,16 @@ export default function App() {
             <Route path="/ai-stylist" element={<AiStylistPage />} />
             <Route path="/virtual-try-on" element={<VirtualTryOnPage />} />
 
-            {/* 16–20. Commerce & Checkout */}
+            {/* 16–20. Commerce & Multi-Method Payment Gateway Flow */}
             <Route path="/wishlist" element={<WishlistPage />} />
             <Route path="/cart" element={<CartPage />} />
             <Route path="/checkout" element={<CheckoutPage />} />
             <Route path="/payment" element={<PaymentPage />} />
+            <Route path="/payment/:orderNumber" element={<PaymentPage />} />
+            <Route path="/order-review" element={<OrderReviewPage />} />
             <Route path="/order-success/:orderNumber" element={<OrderSuccessPage />} />
 
-            {/* 21–28. Account & Editorial */}
+            {/* 21–30. Account, Info & Editorial */}
             <Route path="/orders" element={<OrdersPage />} />
             <Route path="/track-order" element={<TrackOrderPage />} />
             <Route path="/track-order/:orderNumber" element={<TrackOrderPage />} />
@@ -79,11 +82,16 @@ export default function App() {
             <Route path="/addresses" element={<AddressesPage />} />
             <Route path="/notifications" element={<NotificationsPage />} />
             <Route path="/offers" element={<OffersPage />} />
+            <Route path="/size-guide" element={<SizeGuidePage />} />
+            <Route path="/returns" element={<ReturnsPolicyPage />} />
+            <Route path="/pages" element={<SiteDirectoryPage />} />
             <Route path="/about" element={<AboutPage />} />
             <Route path="/contact" element={<ContactPage />} />
 
-            {/* 29–30. Admin Studio */}
+            {/* 31–34. Admin Studio */}
             <Route path="/admin" element={<AdminDashboardPage />} />
+            <Route path="/admin/orders" element={<AdminCategoryOrdersPage />} />
+            <Route path="/admin/categories" element={<AdminCategoriesPage />} />
             <Route path="/admin/products" element={<AdminProductsPage />} />
 
             <Route path="*" element={<Navigate to="/" replace />} />

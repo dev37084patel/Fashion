@@ -9,7 +9,7 @@ import { authFetch } from '../lib/firebase.ts';
 
 export function ProductDetailPage() {
   const { slug } = useParams<{ slug: string }>();
-  const { addToCart, wishlistIds, toggleWishlist, showToast, profile } = useStore();
+  const { addToCart, wishlistIds, toggleWishlist, showToast, profile, country, countryCode, formatPrice } = useStore();
 
   const [product, setProduct] = useState<Product | null>(null);
   const [reviews, setReviews] = useState<Review[]>([]);
@@ -145,6 +145,13 @@ export function ProductDetailPage() {
               {product.category.name}
             </Link>
             <span>/</span>
+            <Link
+              to={`/${product.category.slug}?subcategory=${encodeURIComponent(product.subcategory.toLowerCase().replace(/\s+/g, '-'))}`}
+              className="hover:text-neutral-950"
+            >
+              {product.subcategory}
+            </Link>
+            <span>/</span>
           </>
         )}
         <span className="text-neutral-900 truncate">{product.name}</span>
@@ -212,13 +219,20 @@ export function ProductDetailPage() {
             </div>
           </div>
 
-          <div className="flex items-baseline gap-3 tabular-nums pb-5 border-b border-neutral-200">
-            <span className="text-2xl font-semibold text-neutral-950">{formatInr(effectivePrice)}</span>
-            {off > 0 && (
-              <>
-                <span className="text-sm text-neutral-400 line-through">{formatInr(product.priceInr)}</span>
-                <span className="text-xs font-medium text-neutral-800">{off}% off · inclusive of taxes</span>
-              </>
+          <div className="pb-5 border-b border-neutral-200 space-y-1">
+            <div className="flex items-baseline gap-3 tabular-nums">
+              <span className="text-2xl font-semibold text-neutral-950">{formatPrice(effectivePrice)}</span>
+              {off > 0 && (
+                <>
+                  <span className="text-sm text-neutral-400 line-through">{formatPrice(product.priceInr)}</span>
+                  <span className="text-xs font-medium text-neutral-800">{off}% off · inclusive of taxes</span>
+                </>
+              )}
+            </div>
+            {countryCode !== 'IN' && (
+              <p className="text-[11px] text-neutral-500 tabular-nums">
+                Estimated {country.currency} price · Settled at {formatInr(effectivePrice)} INR
+              </p>
             )}
           </div>
 
@@ -379,7 +393,7 @@ export function ProductDetailPage() {
             </p>
             <p className="flex items-center gap-2.5">
               <ShieldCheck className="h-4 w-4 text-neutral-900 shrink-0" strokeWidth={1.5} />
-              Verified multi-method checkout (UPI, Bank Transfer, COD, Stripe) & 14-day returns
+              UPI, Bank Transfer, Stripe, Razorpay & COD · 14-day easy returns
             </p>
           </div>
 

@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
 import { auth, authFetch, logOut } from '../lib/firebase.ts';
+import { formatPriceForCountry, getCountryByCode, type CountryCurrency } from '../lib/format.ts';
 import type { CartState, Product, UserAccount, UserProfile } from '../types/store.ts';
 
 interface Toast {
@@ -36,6 +37,10 @@ interface StoreContextValue {
   applyCoupon: (code: string) => Promise<{ ok: boolean; error?: string }>;
   toggleWishlist: (product: Product) => Promise<void>;
   signOutUser: () => Promise<void>;
+  countryCode: string;
+  country: CountryCurrency;
+  setCountryCode: (code: string) => void;
+  formatPrice: (amountInr: number) => string;
 }
 
 const EMPTY_CART: CartState = {
@@ -50,6 +55,7 @@ const EMPTY_CART: CartState = {
 
 const GUEST_CART_KEY = 'kala_guest_cart_v1';
 const GUEST_WISHLIST_KEY = 'kala_guest_wishlist_v1';
+const COUNTRY_STORAGE_KEY = 'kala_country_v1';
 
 const StoreContext = createContext<StoreContextValue | null>(null);
 
@@ -94,6 +100,30 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [cart, setCart] = useState<CartState>(EMPTY_CART);
   const [wishlistIds, setWishlistIds] = useState<number[]>([]);
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const [countryCode, setCountryCodeState] = useState<string>(() => {
+    try {
+      return localStorage.getItem(COUNTRY_STORAGE_KEY) || 'IN';
+    } catch {
+      return 'IN';
+    }
+  });
+
+  const country = getCountryByCode(countryCode);
+
+  const setCountryCode = useCallback((code: string) => {
+    const valid = getCountryByCode(code);
+    setCountryCodeState(valid.code);
+    try {
+      localStorage.setItem(COUNTRY_STORAGE_KEY, valid.code);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const formatPrice = useCallback(
+    (amountInr: number) => formatPriceForCountry(amountInr, countryCode),
+    [countryCode],
+  );
 
   const showToast = useCallback((message: string, tone: 'neutral' | 'success' | 'error' = 'neutral') => {
     const id = Date.now() + Math.floor(Math.random() * 1000);
@@ -361,6 +391,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         applyCoupon,
         toggleWishlist,
         signOutUser,
+        countryCode,
+        country,
+        setCountryCode,
+        formatPrice,
       }}
     >
       {children}
