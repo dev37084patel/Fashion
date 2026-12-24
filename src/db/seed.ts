@@ -65,7 +65,35 @@ async function runSeed() {
     if (!categoryId) continue;
 
     const existing = await db.select({ id: products.id }).from(products).where(eq(products.sku, item.sku)).limit(1);
-    if (existing[0]) continue;
+    if (existing[0]) {
+      const existingImgs = await db
+        .select({ id: productImages.id, url: productImages.url, focalPosition: productImages.focalPosition, sortOrder: productImages.sortOrder })
+        .from(productImages)
+        .where(eq(productImages.productId, existing[0].id));
+      const primaryChanged =
+        existingImgs.length === 0 ||
+        existingImgs.length !== item.images.length ||
+        item.images.some((img, idx) => {
+          const match = existingImgs.find((e) => e.sortOrder === idx);
+          return !match || match.url !== img.url || (match.focalPosition ?? 'center') !== (img.focalPosition ?? 'center');
+        });
+      if (primaryChanged) {
+        await db.delete(productImages).where(eq(productImages.productId, existing[0].id));
+        for (let i = 0; i < item.images.length; i++) {
+          const img = item.images[i];
+          await db.insert(productImages).values({
+            productId: existing[0].id,
+            url: img.url,
+            altText: img.altText,
+            color: img.color ?? '',
+            focalPosition: img.focalPosition ?? 'center',
+            imageFilter: img.imageFilter ?? 'none',
+            sortOrder: i,
+          });
+        }
+      }
+      continue;
+    }
 
     const [created] = await db
       .insert(products)

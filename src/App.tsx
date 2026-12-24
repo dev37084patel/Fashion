@@ -55,6 +55,7 @@ export default function App() {
             <Route path="/kids" element={<ProductListingPage category="kids" />} />
             <Route path="/footwear" element={<ProductListingPage category="footwear" />} />
             <Route path="/accessories" element={<ProductListingPage category="accessories" />} />
+            <Route path="/watches" element={<ProductListingPage category="watches" />} />
             <Route path="/shop" element={<ProductListingPage category="all" />} />
 
             {/* 12–13. Product Details & Search */}

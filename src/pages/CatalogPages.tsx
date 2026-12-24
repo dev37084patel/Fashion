@@ -6,12 +6,13 @@ import { ProductCard } from '../components/ProductCard.tsx';
 import { useStore } from '../context/StoreContext.tsx';
 
 const CATEGORY_COPY: Record<string, { title: string; subtitle: string }> = {
-  all: { title: 'All Collections', subtitle: 'Complete monochrome tailoring, leather objects, footwear, and knitwear.' },
-  men: { title: "Men's Collection", subtitle: 'Structured wool blazers, crisp Supima shirts, knitwear, and pleated trousers.' },
-  women: { title: "Women's Collection", subtitle: 'Pleated mulberry silk dresses, draped trenches, knitwear, and wide-leg silhouettes.' },
+  all: { title: 'All Collections', subtitle: 'Complete monochrome tailoring, leather objects, footwear, knitwear, and luxury timepieces.' },
+  men: { title: "Men's Collection", subtitle: 'Structured wool blazers, crisp Supima shirts, knitwear, denim, outerwear, and accessories.' },
+  women: { title: "Women's Collection", subtitle: 'Pleated mulberry silk dresses, draped trenches, ethnic edits, knitwear, handbags, and footwear.' },
   kids: { title: 'Kids Collection', subtitle: 'GOTS-certified organic cotton overshirts, dresses, knitwear, and essentials.' },
-  footwear: { title: 'Footwear', subtitle: 'Italian calfskin Chelsea boots, loafers, court trainers, and sculpted mules.' },
+  footwear: { title: 'Footwear', subtitle: 'Italian calfskin Chelsea boots, suede loafers, court sneakers, slides, and sculpted mules.' },
   accessories: { title: 'Accessories', subtitle: 'Architectural pebbled leather totes, scarves, belts, eyewear, and clutches.' },
+  watches: { title: 'Luxury Watches', subtitle: 'Original brand-neutral automatic, chronograph, gold-tone, steel, and leather-strap timepieces.' },
 };
 
 export function ProductListingPage({ category = 'all' }: { category?: string }) {
@@ -22,12 +23,21 @@ export function ProductListingPage({ category = 'all' }: { category?: string }) 
   const [products, setProducts] = useState<Product[]>([]);
   const [subcategories, setSubcategories] = useState<Subcategory[]>([]);
   const [brands, setBrands] = useState<string[]>([]);
+  const [colors, setColors] = useState<string[]>([]);
+  const [sizes, setSizes] = useState<string[]>([]);
+  const [materials, setMaterials] = useState<string[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [sort, setSort] = useState('featured');
   const [selectedSubcategory, setSelectedSubcategory] = useState(initialSub);
   const [selectedBrand, setSelectedBrand] = useState('');
   const [selectedColor, setSelectedColor] = useState('');
+  const [selectedSize, setSelectedSize] = useState('');
+  const [selectedMaterial, setSelectedMaterial] = useState('');
+  const [selectedFlag, setSelectedFlag] = useState('');
+  const [minRating, setMinRating] = useState('');
+  const [minDiscount, setMinDiscount] = useState('');
+  const [minPrice, setMinPrice] = useState('');
   const [maxPrice, setMaxPrice] = useState('');
   const [page, setPage] = useState(1);
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -43,7 +53,7 @@ export function ProductListingPage({ category = 'all' }: { category?: string }) 
 
   useEffect(() => {
     setPage(1);
-  }, [category, selectedSubcategory, sort, selectedBrand, selectedColor, maxPrice]);
+  }, [category, selectedSubcategory, sort, selectedBrand, selectedColor, selectedSize, selectedMaterial, selectedFlag, minRating, minDiscount, minPrice, maxPrice]);
 
   useEffect(() => {
     let active = true;
@@ -54,6 +64,12 @@ export function ProductListingPage({ category = 'all' }: { category?: string }) 
     if (sort) params.set('sort', sort);
     if (selectedBrand) params.set('brand', selectedBrand);
     if (selectedColor) params.set('color', selectedColor);
+    if (selectedSize) params.set('size', selectedSize);
+    if (selectedMaterial) params.set('material', selectedMaterial);
+    if (selectedFlag) params.set('flag', selectedFlag);
+    if (minRating) params.set('minRating', minRating);
+    if (minDiscount) params.set('minDiscount', minDiscount);
+    if (minPrice) params.set('minPrice', minPrice);
     if (maxPrice) params.set('maxPrice', maxPrice);
     params.set('page', String(page));
     params.set('limit', '12');
@@ -64,6 +80,9 @@ export function ProductListingPage({ category = 'all' }: { category?: string }) 
         if (!active) return;
         setProducts(data.products ?? []);
         setBrands(data.brands ?? []);
+        setColors(data.colors ?? []);
+        setSizes(data.sizes ?? []);
+        setMaterials(data.materials ?? []);
         setSubcategories(data.subcategories ?? []);
         setTotal(data.total ?? 0);
       })
@@ -73,7 +92,7 @@ export function ProductListingPage({ category = 'all' }: { category?: string }) 
     return () => {
       active = false;
     };
-  }, [category, selectedSubcategory, sort, selectedBrand, selectedColor, maxPrice, page]);
+  }, [category, selectedSubcategory, sort, selectedBrand, selectedColor, selectedSize, selectedMaterial, selectedFlag, minRating, minDiscount, minPrice, maxPrice, page]);
 
   const handleSelectSubcategory = (slug: string) => {
     setSelectedSubcategory(slug);
@@ -87,6 +106,12 @@ export function ProductListingPage({ category = 'all' }: { category?: string }) 
     handleSelectSubcategory('');
     setSelectedBrand('');
     setSelectedColor('');
+    setSelectedSize('');
+    setSelectedMaterial('');
+    setSelectedFlag('');
+    setMinRating('');
+    setMinDiscount('');
+    setMinPrice('');
     setMaxPrice('');
     setSort('featured');
   };
@@ -120,7 +145,8 @@ export function ProductListingPage({ category = 'all' }: { category?: string }) 
             className="px-4 py-2 border border-neutral-300 bg-white text-xs font-medium text-neutral-900 outline-none focus:border-neutral-950 cursor-pointer"
           >
             <option value="featured">Sort: Featured</option>
-            <option value="newest">Sort: Newest</option>
+            <option value="popular">Sort: Most Popular</option>
+            <option value="newest">Sort: Newest First</option>
             <option value="price_asc">Price: Low to High</option>
             <option value="price_desc">Price: High to Low</option>
             <option value="rating">Highest Rated</option>
@@ -165,7 +191,21 @@ export function ProductListingPage({ category = 'all' }: { category?: string }) 
       )}
 
       {filtersOpen && (
-        <div className="py-6 border-b border-neutral-200 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 bg-neutral-50 px-5">
+        <div className="py-6 border-b border-neutral-200 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 bg-neutral-50 px-5">
+          <div>
+            <label className="block text-xs text-neutral-500 mb-1.5">Collection</label>
+            <select
+              value={selectedFlag}
+              onChange={(e) => setSelectedFlag(e.target.value)}
+              className="w-full px-3 py-2 border border-neutral-300 bg-white text-sm outline-none focus:border-neutral-950"
+            >
+              <option value="">All Edits</option>
+              <option value="new">New Arrivals</option>
+              <option value="bestseller">Best Sellers</option>
+              <option value="luxury">Luxury / Exclusive</option>
+              <option value="trending">Trending Now</option>
+            </select>
+          </div>
           <div>
             <label className="block text-xs text-neutral-500 mb-1.5">Brand</label>
             <select
@@ -187,32 +227,92 @@ export function ProductListingPage({ category = 'all' }: { category?: string }) 
               className="w-full px-3 py-2 border border-neutral-300 bg-white text-sm outline-none focus:border-neutral-950"
             >
               <option value="">All Colors</option>
-              <option value="obsidian">Obsidian</option>
-              <option value="ivory">Ivory</option>
-              <option value="charcoal">Charcoal</option>
-              <option value="stone">Stone</option>
-              <option value="ash">Ash</option>
+              {colors.map((c) => (
+                <option key={c} value={c.toLowerCase()}>{c}</option>
+              ))}
             </select>
           </div>
           <div>
-            <label className="block text-xs text-neutral-500 mb-1.5">Max Price (INR)</label>
+            <label className="block text-xs text-neutral-500 mb-1.5">Size / Dial</label>
             <select
-              value={maxPrice}
-              onChange={(e) => setMaxPrice(e.target.value)}
+              value={selectedSize}
+              onChange={(e) => setSelectedSize(e.target.value)}
               className="w-full px-3 py-2 border border-neutral-300 bg-white text-sm outline-none focus:border-neutral-950"
             >
-              <option value="">Any Budget</option>
-              <option value="5000">Under ₹5,000</option>
-              <option value="10000">Under ₹10,000</option>
-              <option value="15000">Under ₹15,000</option>
-              <option value="25000">Under ₹25,000</option>
+              <option value="">All Sizes</option>
+              {sizes.map((s) => (
+                <option key={s} value={s.toLowerCase()}>{s}</option>
+              ))}
             </select>
           </div>
-          <div className="flex items-end">
+          <div>
+            <label className="block text-xs text-neutral-500 mb-1.5">Material</label>
+            <select
+              value={selectedMaterial}
+              onChange={(e) => setSelectedMaterial(e.target.value)}
+              className="w-full px-3 py-2 border border-neutral-300 bg-white text-sm outline-none focus:border-neutral-950"
+            >
+              <option value="">All Materials</option>
+              {materials.map((m) => (
+                <option key={m} value={m.toLowerCase()}>{m}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs text-neutral-500 mb-1.5">Min Rating</label>
+            <select
+              value={minRating}
+              onChange={(e) => setMinRating(e.target.value)}
+              className="w-full px-3 py-2 border border-neutral-300 bg-white text-sm outline-none focus:border-neutral-950"
+            >
+              <option value="">Any Rating</option>
+              <option value="4.9">4.9★ & up</option>
+              <option value="4.8">4.8★ & up</option>
+              <option value="4.5">4.5★ & up</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs text-neutral-500 mb-1.5">Discount</label>
+            <select
+              value={minDiscount}
+              onChange={(e) => setMinDiscount(e.target.value)}
+              className="w-full px-3 py-2 border border-neutral-300 bg-white text-sm outline-none focus:border-neutral-950"
+            >
+              <option value="">Any Discount</option>
+              <option value="10">10% off or more</option>
+              <option value="15">15% off or more</option>
+              <option value="20">20% off or more</option>
+            </select>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="block text-xs text-neutral-500 mb-1.5">Min ₹</label>
+              <input
+                type="number"
+                min={0}
+                placeholder="0"
+                value={minPrice}
+                onChange={(e) => setMinPrice(e.target.value)}
+                className="w-full px-2.5 py-2 border border-neutral-300 bg-white text-sm outline-none focus:border-neutral-950 tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-neutral-500 mb-1.5">Max ₹</label>
+              <input
+                type="number"
+                min={0}
+                placeholder="Any"
+                value={maxPrice}
+                onChange={(e) => setMaxPrice(e.target.value)}
+                className="w-full px-2.5 py-2 border border-neutral-300 bg-white text-sm outline-none focus:border-neutral-950 tabular-nums"
+              />
+            </div>
+          </div>
+          <div className="sm:col-span-2 lg:col-span-4 flex items-center justify-end pt-1">
             <button
               type="button"
               onClick={clearFilters}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-neutral-700 hover:text-neutral-950 underline underline-offset-4 py-2 cursor-pointer"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-neutral-700 hover:text-neutral-950 underline underline-offset-4 py-1 cursor-pointer"
             >
               <X className="h-3.5 w-3.5" />
               Clear all filters

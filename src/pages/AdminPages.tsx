@@ -725,6 +725,8 @@ export function AdminProductsPage() {
   const { showToast } = useStore();
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [imageLines, setImageLines] = useState<string>(MEDIA.women as string);
   const [form, setForm] = useState({
     sku: '',
     name: '',
@@ -764,25 +766,79 @@ export function AdminProductsPage() {
     setForm((prev) => ({ ...prev, categorySlug: slug, subcategory: firstSub }));
   };
 
-  const handleCreate = async (e: React.FormEvent) => {
+  const resetForm = () => {
+    setEditingId(null);
+    setImageLines(MEDIA.women as string);
+    setForm({
+      sku: '',
+      name: '',
+      brand: 'KALA Atelier',
+      categorySlug: 'women',
+      subcategory: 'Dresses',
+      description: '',
+      priceInr: 8990,
+      discountPriceInr: 6990,
+      stockQuantity: 15,
+      availableSizes: 'S, M, L, XL',
+      availableColors: 'Obsidian, Ivory',
+      imageUrl: MEDIA.women as string,
+    });
+  };
+
+  const startEdit = (p: Product) => {
+    setEditingId(p.id);
+    setForm({
+      sku: p.sku,
+      name: p.name,
+      brand: p.brand,
+      categorySlug: p.category?.slug ?? 'men',
+      subcategory: p.subcategory,
+      description: p.description,
+      priceInr: p.priceInr,
+      discountPriceInr: p.discountPriceInr ?? 0,
+      stockQuantity: p.stockQuantity,
+      availableSizes: p.availableSizes.join(', '),
+      availableColors: p.availableColors.join(', '),
+      imageUrl: p.primaryImage?.url ?? '',
+    });
+    const lines = (p.images ?? []).map((im) => (im.color ? `${im.url}|${im.color}|${im.altText}` : im.url));
+    setImageLines(lines.join('\n'));
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = await authFetch('/api/admin/products', {
-      method: 'POST',
-      body: JSON.stringify({
-        ...form,
-        priceInr: Number(form.priceInr),
-        discountPriceInr: Number(form.discountPriceInr) || null,
-        stockQuantity: Number(form.stockQuantity),
-        availableSizes: form.availableSizes.split(',').map((s) => s.trim()).filter(Boolean),
-        availableColors: form.availableColors.split(',').map((s) => s.trim()).filter(Boolean),
-      }),
+    const parsedImages = imageLines
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean)
+      .map((line, idx) => {
+        const [url, color, altText] = line.split('|').map((s) => s.trim());
+        return { url, color: color || undefined, altText: altText || `${form.name} angle ${idx + 1}` };
+      })
+      .filter((im) => Boolean(im.url));
+
+    const payload = {
+      ...form,
+      priceInr: Number(form.priceInr),
+      discountPriceInr: Number(form.discountPriceInr) || null,
+      stockQuantity: Number(form.stockQuantity),
+      availableSizes: form.availableSizes.split(',').map((s) => s.trim()).filter(Boolean),
+      availableColors: form.availableColors.split(',').map((s) => s.trim()).filter(Boolean),
+      images: parsedImages.length > 0 ? parsedImages : undefined,
+    };
+
+    const res = await authFetch(editingId ? `/api/admin/products/${editingId}` : '/api/admin/products', {
+      method: editingId ? 'PUT' : 'POST',
+      body: JSON.stringify(payload),
     });
     const data = await res.json();
     if (!res.ok) {
-      showToast(data.error ?? 'Could not add product.', 'error');
+      showToast(data.error ?? 'Could not save product.', 'error');
       return;
     }
-    showToast('Product added to PostgreSQL catalog.', 'success');
+    showToast(editingId ? 'Product updated.' : 'Product added to PostgreSQL catalog.', 'success');
+    resetForm();
     load();
   };
 
@@ -799,7 +855,8 @@ export function AdminProductsPage() {
       if (!res.ok) throw new Error(data.error ?? 'Image generation failed.');
       setGeneratedUrl(data.imageUrl);
       setForm((prev) => ({ ...prev, imageUrl: data.imageUrl }));
-      showToast('Studio image generated and attached to form.', 'success');
+      setImageLines((prev) => (prev.trim() ? `${prev.trim()}\n${data.imageUrl}` : data.imageUrl));
+      showToast('Studio image generated and appended to gallery.', 'success');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Unable to generate image.', 'error');
     } finally {
@@ -822,11 +879,20 @@ export function AdminProductsPage() {
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-10">
-          {/* Add Product Form */}
-          <form onSubmit={handleCreate} className="lg:col-span-6 p-6 border border-neutral-200 space-y-3 text-sm">
-            <h2 className="font-display text-2xl font-normal mb-2">Add New Product</h2>
+          {/* Add / Edit Product Form */}
+          <form onSubmit={handleSave} className="lg:col-span-6 p-6 border border-neutral-200 space-y-3 text-sm">
+            <div className="flex items-center justify-between mb-2">
+              <h2 className="font-display text-2xl font-normal">
+                {editingId ? 'Edit Product' : 'Add New Product'}
+              </h2>
+              {editingId && (
+                <button type="button" onClick={resetForm} className="text-xs underline underline-offset-4 cursor-pointer">
+                  Cancel Edit
+                </button>
+              )}
+            </div>
             <div className="grid grid-cols-2 gap-3">
-              <input required placeholder="SKU (e.g. KLA-M-010)" value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} className="px-3 py-2 border border-neutral-300" />
+              <input required disabled={Boolean(editingId)} placeholder="SKU (e.g. KLA-M-010)" value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} className="px-3 py-2 border border-neutral-300 disabled:bg-neutral-50" />
               <input required placeholder="Brand" value={form.brand} onChange={(e) => setForm({ ...form, brand: e.target.value })} className="px-3 py-2 border border-neutral-300" />
               <input required placeholder="Product name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="col-span-2 px-3 py-2 border border-neutral-300" />
               <select value={form.categorySlug} onChange={(e) => handleCategoryChange(e.target.value)} className="px-3 py-2 border border-neutral-300 bg-white">
@@ -841,6 +907,7 @@ export function AdminProductsPage() {
                     <option value="kids">Kids</option>
                     <option value="footwear">Footwear</option>
                     <option value="accessories">Accessories</option>
+                    <option value="watches">Watches</option>
                   </>
                 )}
               </select>
@@ -859,9 +926,15 @@ export function AdminProductsPage() {
               <input required placeholder="Sizes (S, M, L)" value={form.availableSizes} onChange={(e) => setForm({ ...form, availableSizes: e.target.value })} className="px-3 py-2 border border-neutral-300" />
               <input required placeholder="Colors (Obsidian, Ivory)" value={form.availableColors} onChange={(e) => setForm({ ...form, availableColors: e.target.value })} className="col-span-2 px-3 py-2 border border-neutral-300" />
               <textarea required rows={3} placeholder="Product description" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} className="col-span-2 px-3 py-2 border border-neutral-300" />
+              <div className="col-span-2">
+                <label className="block text-[11px] text-neutral-500 mb-1">
+                  Multi-angle images (one per line: <code>url</code> or <code>url|Color|View description</code>)
+                </label>
+                <textarea rows={4} placeholder="/src/assets/images/...jpg|Obsidian|Front view" value={imageLines} onChange={(e) => setImageLines(e.target.value)} className="w-full px-3 py-2 border border-neutral-300 font-mono text-xs" />
+              </div>
             </div>
             <button type="submit" className="w-full py-3 bg-neutral-950 text-white text-xs font-semibold cursor-pointer">
-              Save Product
+              {editingId ? 'Update Product' : 'Save Product'}
             </button>
           </form>
 
@@ -908,9 +981,10 @@ export function AdminProductsPage() {
                   <th className="py-3 px-4">SKU</th>
                   <th className="py-3 px-4">Product</th>
                   <th className="py-3 px-4">Category</th>
+                  <th className="py-3 px-4">Photos</th>
                   <th className="py-3 px-4">Price</th>
                   <th className="py-3 px-4">Stock</th>
-                  <th className="py-3 px-4 text-right">Action</th>
+                  <th className="py-3 px-4 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-neutral-100">
@@ -918,10 +992,18 @@ export function AdminProductsPage() {
                   <tr key={p.id}>
                     <td className="py-3 px-4 font-mono text-xs">{p.sku}</td>
                     <td className="py-3 px-4 font-medium">{p.name}</td>
-                    <td className="py-3 px-4 text-xs text-neutral-600">{p.category?.name}</td>
+                    <td className="py-3 px-4 text-xs text-neutral-600">{p.category?.name} · {p.subcategory}</td>
+                    <td className="py-3 px-4 tabular-nums text-xs text-neutral-600">{p.images?.length ?? 0}</td>
                     <td className="py-3 px-4 tabular-nums">{formatInr(p.discountPriceInr ?? p.priceInr)}</td>
                     <td className="py-3 px-4 tabular-nums">{p.stockQuantity}</td>
-                    <td className="py-3 px-4 text-right">
+                    <td className="py-3 px-4 text-right space-x-3 whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => startEdit(p)}
+                        className="text-xs font-medium text-neutral-700 hover:text-neutral-950 underline underline-offset-4 cursor-pointer"
+                      >
+                        Edit
+                      </button>
                       <button
                         type="button"
                         onClick={async () => {
@@ -929,10 +1011,10 @@ export function AdminProductsPage() {
                           showToast('Product removed.', 'neutral');
                           load();
                         }}
-                        className="text-neutral-400 hover:text-neutral-950 cursor-pointer"
+                        className="text-neutral-400 hover:text-neutral-950 cursor-pointer align-middle"
                         aria-label={`Delete ${p.name}`}
                       >
-                        <Trash2 className="h-4 w-4" />
+                        <Trash2 className="h-4 w-4 inline" />
                       </button>
                     </td>
                   </tr>

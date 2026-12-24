@@ -1,19 +1,56 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Link, NavLink, useNavigate } from 'react-router-dom';
-import { Globe, Heart, LogOut, Menu, Search, ShieldCheck, ShoppingBag, User, X } from 'lucide-react';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { ArrowLeft, ChevronDown, Globe, Heart, LogOut, Menu, Search, ShieldCheck, ShoppingBag, User, X } from 'lucide-react';
 import { useStore } from '../context/StoreContext.tsx';
 import { SUPPORTED_COUNTRIES } from '../lib/format.ts';
+import type { Category } from '../types/store.ts';
+
+const FALLBACK_CATEGORIES: Category[] = [
+  { id: 1, slug: 'men', name: 'Men', description: null, sortOrder: 1, subcategories: [] },
+  { id: 2, slug: 'women', name: 'Women', description: null, sortOrder: 2, subcategories: [] },
+  { id: 3, slug: 'kids', name: 'Kids', description: null, sortOrder: 3, subcategories: [] },
+  { id: 4, slug: 'footwear', name: 'Footwear', description: null, sortOrder: 4, subcategories: [] },
+  { id: 5, slug: 'accessories', name: 'Accessories', description: null, sortOrder: 5, subcategories: [] },
+  { id: 6, slug: 'watches', name: 'Watches', description: null, sortOrder: 6, subcategories: [] },
+];
 
 export function Layout({ children }: { children: React.ReactNode }) {
   const { cart, account, wishlistIds, toasts, dismissToast, countryCode, country, setCountryCode, signOutUser } = useStore();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [categories, setCategories] = useState<Category[]>(FALLBACK_CATEGORIES);
+  const [expandedCatSlug, setExpandedCatSlug] = useState<string | null>(null);
+  const [desktopMenuSlug, setDesktopMenuSlug] = useState<string | null>(null);
   const accountMenuRef = useRef<HTMLDivElement>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [newsletterEmail, setNewsletterEmail] = useState('');
   const [newsletterMsg, setNewsletterMsg] = useState('');
   const navigate = useNavigate();
+  const location = useLocation();
+  const showBackButton = location.pathname !== '/';
+
+  const handleGoBack = () => {
+    if (location.key !== 'default') {
+      navigate(-1);
+    } else {
+      navigate('/');
+    }
+  };
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/categories')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { categories?: Category[] } | null) => {
+        if (!active || !d?.categories || d.categories.length === 0) return;
+        setCategories(d.categories);
+      })
+      .catch(() => null);
+    return () => {
+      active = false;
+    };
+  }, [mobileMenuOpen]);
 
   useEffect(() => {
     if (!accountMenuOpen) return;
@@ -91,13 +128,58 @@ export function Layout({ children }: { children: React.ReactNode }) {
             </Link>
           </div>
 
-          {/* Zone 2: 5 concise single-line navigation links */}
-          <nav className="hidden lg:flex items-center gap-7" aria-label="Primary">
-            <NavLink to="/men" className={navLinkClass}>Men</NavLink>
-            <NavLink to="/women" className={navLinkClass}>Women</NavLink>
-            <NavLink to="/kids" className={navLinkClass}>Kids</NavLink>
-            <NavLink to="/footwear" className={navLinkClass}>Footwear</NavLink>
-            <NavLink to="/accessories" className={navLinkClass}>Accessories</NavLink>
+          {/* Zone 2: Concise single-line navigation links with live subcategory dropdowns */}
+          <nav
+            className="hidden lg:flex items-center gap-7 h-full"
+            aria-label="Primary"
+            onMouseLeave={() => setDesktopMenuSlug(null)}
+          >
+            {categories.map((cat) => {
+              const subs = cat.subcategories ?? [];
+              const isOpen = desktopMenuSlug === cat.slug && subs.length > 0;
+              return (
+                <div
+                  key={cat.slug}
+                  className="relative h-full flex items-center"
+                  onMouseEnter={() => setDesktopMenuSlug(cat.slug)}
+                >
+                  <NavLink
+                    to={`/${cat.slug}`}
+                    onClick={() => setDesktopMenuSlug(null)}
+                    className={navLinkClass}
+                  >
+                    {cat.name}
+                  </NavLink>
+                  {isOpen && (
+                    <div
+                      className={`absolute left-0 top-full bg-white border border-neutral-200 shadow-lg py-2 z-50 ${
+                        subs.length > 8 ? 'w-[420px] max-h-[70vh] overflow-y-auto' : 'w-56'
+                      }`}
+                    >
+                      <Link
+                        to={`/${cat.slug}`}
+                        onClick={() => setDesktopMenuSlug(null)}
+                        className="block px-4 py-2 text-xs font-semibold text-neutral-950 border-b border-neutral-100 hover:bg-neutral-50"
+                      >
+                        View All {cat.name}
+                      </Link>
+                      <div className={subs.length > 8 ? 'grid grid-cols-2 py-1' : 'py-1'}>
+                        {subs.map((sub) => (
+                          <Link
+                            key={sub.id}
+                            to={`/${cat.slug}?subcategory=${encodeURIComponent(sub.slug)}`}
+                            onClick={() => setDesktopMenuSlug(null)}
+                            className="block px-4 py-1.5 text-xs text-neutral-700 hover:bg-neutral-50 hover:text-neutral-950 transition-colors"
+                          >
+                            {sub.name}
+                          </Link>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
             <NavLink to="/ai-stylist" className={navLinkClass}>Stylist</NavLink>
           </nav>
 
@@ -273,28 +355,88 @@ export function Layout({ children }: { children: React.ReactNode }) {
                   <X className="h-5 w-5" />
                 </button>
               </div>
-              <nav className="mt-6 flex flex-col gap-4 text-base">
-                {[
-                  { to: '/shop', label: 'All Collections' },
-                  { to: '/men', label: 'Men' },
-                  { to: '/women', label: 'Women' },
-                  { to: '/kids', label: 'Kids' },
-                  { to: '/footwear', label: 'Footwear' },
-                  { to: '/accessories', label: 'Accessories' },
-                  { to: '/ai-stylist', label: 'AI Fashion Stylist' },
-                  { to: '/virtual-try-on', label: 'Virtual Try-On' },
-                  { to: '/offers', label: 'Offers & Coupons' },
-                  { to: '/search', label: 'Smart Search' },
-                ].map((link) => (
-                  <Link
-                    key={link.to}
-                    to={link.to}
-                    onClick={() => setMobileMenuOpen(false)}
-                    className="py-1 text-neutral-800 hover:text-neutral-950"
-                  >
-                    {link.label}
-                  </Link>
-                ))}
+              <nav className="mt-5 flex flex-col text-base">
+                <Link
+                  to="/shop"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="py-2.5 text-neutral-950 font-medium border-b border-neutral-100"
+                >
+                  All Collections
+                </Link>
+
+                {/* Every category with expandable subcategories */}
+                <div className="divide-y divide-neutral-100 border-b border-neutral-200">
+                  {categories.map((cat) => {
+                    const subs = cat.subcategories ?? [];
+                    const isExpanded = expandedCatSlug === cat.slug;
+                    return (
+                      <div key={cat.slug} className="py-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <Link
+                            to={`/${cat.slug}`}
+                            onClick={() => setMobileMenuOpen(false)}
+                            className="flex-1 py-2 text-neutral-900 hover:text-neutral-950"
+                          >
+                            {cat.name}
+                          </Link>
+                          {subs.length > 0 && (
+                            <button
+                              type="button"
+                              aria-label={`${isExpanded ? 'Collapse' : 'Expand'} ${cat.name} subcategories`}
+                              aria-expanded={isExpanded}
+                              onClick={() => setExpandedCatSlug(isExpanded ? null : cat.slug)}
+                              className="p-2 -mr-2 text-neutral-500 hover:text-neutral-950 cursor-pointer"
+                            >
+                              <ChevronDown
+                                className={`h-4 w-4 transition-transform duration-200 ${isExpanded ? 'rotate-180 text-neutral-950' : ''}`}
+                                strokeWidth={1.6}
+                              />
+                            </button>
+                          )}
+                        </div>
+                        {isExpanded && subs.length > 0 && (
+                          <div className="pl-4 pb-2.5 ml-0.5 border-l border-neutral-200 flex flex-col gap-1">
+                            <Link
+                              to={`/${cat.slug}`}
+                              onClick={() => setMobileMenuOpen(false)}
+                              className="py-1.5 text-xs font-medium text-neutral-950 hover:underline underline-offset-4"
+                            >
+                              View All {cat.name}
+                            </Link>
+                            {subs.map((sub) => (
+                              <Link
+                                key={sub.id}
+                                to={`/${cat.slug}?subcategory=${encodeURIComponent(sub.slug)}`}
+                                onClick={() => setMobileMenuOpen(false)}
+                                className="py-1.5 text-sm text-neutral-600 hover:text-neutral-950 transition-colors"
+                              >
+                                {sub.name}
+                              </Link>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="pt-3 flex flex-col gap-1">
+                  {[
+                    { to: '/ai-stylist', label: 'AI Fashion Stylist' },
+                    { to: '/virtual-try-on', label: 'Virtual Try-On' },
+                    { to: '/offers', label: 'Offers & Coupons' },
+                    { to: '/search', label: 'Smart Search' },
+                  ].map((link) => (
+                    <Link
+                      key={link.to}
+                      to={link.to}
+                      onClick={() => setMobileMenuOpen(false)}
+                      className="py-2 text-neutral-800 hover:text-neutral-950"
+                    >
+                      {link.label}
+                    </Link>
+                  ))}
+                </div>
               </nav>
             </div>
             <div className="pt-6 border-t border-neutral-200 flex flex-col gap-3 text-sm">
@@ -349,7 +491,24 @@ export function Layout({ children }: { children: React.ReactNode }) {
       )}
 
       {/* Main Content */}
-      <main className="flex-1">{children}</main>
+      <main className="flex-1">
+        {showBackButton && (
+          <div className="border-b border-neutral-100 bg-white">
+            <div className="max-w-[1440px] mx-auto px-5 md:px-10 py-2">
+              <button
+                type="button"
+                onClick={handleGoBack}
+                aria-label="Go back to previous page"
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-neutral-700 hover:text-neutral-950 transition-colors cursor-pointer py-1"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.7} />
+                <span>Back</span>
+              </button>
+            </div>
+          </div>
+        )}
+        {children}
+      </main>
 
       {/* Footer */}
       <footer className="bg-neutral-950 text-neutral-200 mt-20">
@@ -393,6 +552,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
               <li><Link to="/kids" className="hover:text-white transition-colors">Kids</Link></li>
               <li><Link to="/footwear" className="hover:text-white transition-colors">Footwear</Link></li>
               <li><Link to="/accessories" className="hover:text-white transition-colors">Accessories</Link></li>
+              <li><Link to="/watches" className="hover:text-white transition-colors">Luxury Watches</Link></li>
             </ul>
           </div>
 

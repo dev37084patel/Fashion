@@ -143,9 +143,19 @@ const productUpsertSchema = z.object({
   availableSizes: z.array(z.string().trim().min(1)).min(1),
   availableColors: z.array(z.string().trim().min(1)).min(1),
   imageUrl: z.string().trim().optional(),
+  images: z
+    .array(
+      z.object({
+        url: z.string().trim().min(1),
+        altText: z.string().trim().optional(),
+        color: z.string().trim().optional(),
+      }),
+    )
+    .optional(),
   isFeatured: z.boolean().optional(),
   isNewArrival: z.boolean().optional(),
   isBestseller: z.boolean().optional(),
+  isExclusive: z.boolean().optional(),
 });
 
 adminRouter.post('/products', async (req, res) => {
@@ -187,15 +197,24 @@ adminRouter.post('/products', async (req, res) => {
         isFeatured: Boolean(parsed.data.isFeatured),
         isNewArrival: Boolean(parsed.data.isNewArrival),
         isBestseller: Boolean(parsed.data.isBestseller),
+        isExclusive: Boolean(parsed.data.isExclusive),
       })
       .returning();
 
-    if (parsed.data.imageUrl) {
+    const imgsToInsert =
+      parsed.data.images && parsed.data.images.length > 0
+        ? parsed.data.images
+        : parsed.data.imageUrl
+          ? [{ url: parsed.data.imageUrl, altText: created.name, color: parsed.data.availableColors[0] ?? '' }]
+          : [];
+    for (let i = 0; i < imgsToInsert.length; i++) {
+      const im = imgsToInsert[i];
       await db.insert(productImages).values({
         productId: created.id,
-        url: parsed.data.imageUrl,
-        altText: created.name,
-        sortOrder: 0,
+        url: im.url,
+        altText: im.altText || `${created.name} view ${i + 1}`,
+        color: im.color ?? '',
+        sortOrder: i,
       });
     }
     const [hydrated] = await hydrateProducts([created]);
@@ -239,11 +258,25 @@ adminRouter.put('/products/:id', async (req, res) => {
     if (parsed.data.isFeatured !== undefined) updates.isFeatured = parsed.data.isFeatured;
     if (parsed.data.isNewArrival !== undefined) updates.isNewArrival = parsed.data.isNewArrival;
     if (parsed.data.isBestseller !== undefined) updates.isBestseller = parsed.data.isBestseller;
+    if (parsed.data.isExclusive !== undefined) updates.isExclusive = parsed.data.isExclusive;
 
     const [updated] = await db.update(products).set(updates).where(eq(products.id, id)).returning();
     if (!updated) {
       res.status(404).json({ error: 'Product not found.' });
       return;
+    }
+    if (parsed.data.images && parsed.data.images.length > 0) {
+      await db.delete(productImages).where(eq(productImages.productId, id));
+      for (let i = 0; i < parsed.data.images.length; i++) {
+        const im = parsed.data.images[i];
+        await db.insert(productImages).values({
+          productId: id,
+          url: im.url,
+          altText: im.altText || `${updated.name} view ${i + 1}`,
+          color: im.color ?? '',
+          sortOrder: i,
+        });
+      }
     }
     const [hydrated] = await hydrateProducts([updated]);
     res.json({ product: hydrated });

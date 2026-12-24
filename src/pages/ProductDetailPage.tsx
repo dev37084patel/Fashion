@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
-import { Heart, Ruler, ShieldCheck, ShoppingBag, Star, Truck } from 'lucide-react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { ChevronLeft, ChevronRight, Heart, Ruler, ShieldCheck, ShoppingBag, Star, Truck, X, ZoomIn } from 'lucide-react';
 import type { Product, Review } from '../types/store.ts';
 import { discountPercent, formatInr, recommendSizeFromMeasurements } from '../lib/format.ts';
 import { ProductCard, ProductVisual } from '../components/ProductCard.tsx';
@@ -9,6 +9,7 @@ import { authFetch } from '../lib/firebase.ts';
 
 export function ProductDetailPage() {
   const { slug } = useParams<{ slug: string }>();
+  const navigate = useNavigate();
   const { addToCart, wishlistIds, toggleWishlist, showToast, profile, country, countryCode, formatPrice } = useStore();
 
   const [product, setProduct] = useState<Product | null>(null);
@@ -16,6 +17,7 @@ export function ProductDetailPage() {
   const [related, setRelated] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedImageIdx, setSelectedImageIdx] = useState(0);
+  const [zoomOpen, setZoomOpen] = useState(false);
   const [selectedSize, setSelectedSize] = useState('');
   const [selectedColor, setSelectedColor] = useState('');
 
@@ -62,6 +64,15 @@ export function ProductDetailPage() {
     };
   }, [slug]);
 
+  useEffect(() => {
+    if (!zoomOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setZoomOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [zoomOpen]);
+
   if (loading) {
     return (
       <div className="max-w-[1440px] mx-auto px-5 md:px-10 py-14 grid grid-cols-1 lg:grid-cols-12 gap-12 animate-pulse">
@@ -93,6 +104,22 @@ export function ProductDetailPage() {
   const off = discountPercent(product.priceInr, product.discountPriceInr);
   const images = product.images.length > 0 ? product.images : [];
   const activeImg = images[selectedImageIdx] ?? product.primaryImage;
+
+  const handleSelectColor = (color: string) => {
+    setSelectedColor(color);
+    const matchIdx = images.findIndex(
+      (im) => im.color && im.color.trim().toLowerCase() === color.trim().toLowerCase(),
+    );
+    if (matchIdx >= 0) {
+      setSelectedImageIdx(matchIdx);
+    }
+  };
+
+  const handleBuyNow = async () => {
+    if (product.stockQuantity <= 0) return;
+    await addToCart(product, selectedSize, selectedColor, 1);
+    navigate('/checkout');
+  };
 
   const handleSizeRecommend = (e: React.FormEvent) => {
     e.preventDefault();
@@ -159,38 +186,94 @@ export function ProductDetailPage() {
 
       {/* Main Contiguous PDP Split */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-16 items-start">
-        {/* Left: Sticky Gallery */}
-        <div className="lg:col-span-7 space-y-4">
-          <div className="aspect-[4/5] w-full overflow-hidden bg-neutral-100">
-            <ProductVisual
-              src={activeImg?.url}
-              alt={activeImg?.altText ?? product.name}
-              focalPosition={activeImg?.focalPosition}
-              imageFilter={activeImg?.imageFilter}
-              fallbackTitle={product.name}
-            />
-          </div>
-          {images.length > 1 && (
-            <div className="grid grid-cols-4 gap-3">
-              {images.map((img, i) => (
+        {/* Left: Sticky Multi-Angle Gallery */}
+        <div className="lg:col-span-7 lg:sticky lg:top-24">
+          <div className={`grid gap-3 ${images.length > 1 ? 'grid-cols-1 md:grid-cols-[88px_1fr]' : 'grid-cols-1'}`}>
+            {images.length > 1 && (
+              <div className="order-2 md:order-1 grid grid-cols-4 md:grid-cols-1 gap-2.5">
+                {images.map((img, i) => (
+                  <button
+                    key={img.id}
+                    type="button"
+                    onClick={() => setSelectedImageIdx(i)}
+                    aria-label={`View angle ${i + 1}: ${img.altText}`}
+                    className={`aspect-[3/4] overflow-hidden border transition-all cursor-pointer ${
+                      i === selectedImageIdx
+                        ? 'border-neutral-950 ring-1 ring-neutral-950'
+                        : 'border-neutral-200 opacity-65 hover:opacity-100 hover:border-neutral-400'
+                    }`}
+                  >
+                    <ProductVisual
+                      src={img.url}
+                      alt={img.altText}
+                      focalPosition={img.focalPosition}
+                      imageFilter={img.imageFilter}
+                    />
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="order-1 md:order-2 space-y-2.5">
+              <div className="relative aspect-[3/4] w-full overflow-hidden bg-neutral-100 group">
                 <button
-                  key={img.id}
                   type="button"
-                  onClick={() => setSelectedImageIdx(i)}
-                  className={`aspect-[3/4] overflow-hidden border transition-colors cursor-pointer ${
-                    i === selectedImageIdx ? 'border-neutral-950' : 'border-transparent opacity-70 hover:opacity-100'
-                  }`}
+                  onClick={() => setZoomOpen(true)}
+                  aria-label="Zoom product image"
+                  className="block w-full h-full cursor-zoom-in"
                 >
                   <ProductVisual
-                    src={img.url}
-                    alt={img.altText}
-                    focalPosition={img.focalPosition}
-                    imageFilter={img.imageFilter}
+                    key={activeImg?.url ?? product.id}
+                    src={activeImg?.url}
+                    alt={activeImg?.altText ?? product.name}
+                    focalPosition={activeImg?.focalPosition}
+                    imageFilter={activeImg?.imageFilter}
+                    fallbackTitle={product.name}
+                    className="group-hover:scale-[1.03]"
                   />
                 </button>
-              ))}
+
+                <button
+                  type="button"
+                  onClick={() => setZoomOpen(true)}
+                  aria-label="Open full-screen zoom"
+                  className="absolute top-3 right-3 h-9 w-9 flex items-center justify-center bg-white/90 text-neutral-950 hover:bg-neutral-950 hover:text-white transition-colors cursor-pointer"
+                >
+                  <ZoomIn className="h-4 w-4" strokeWidth={1.6} />
+                </button>
+
+                {images.length > 1 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedImageIdx((prev) => (prev - 1 + images.length) % images.length)}
+                      aria-label="Previous angle"
+                      className="absolute left-3 top-1/2 -translate-y-1/2 h-10 w-10 flex items-center justify-center bg-white/90 text-neutral-950 hover:bg-neutral-950 hover:text-white transition-colors cursor-pointer"
+                    >
+                      <ChevronLeft className="h-4 w-4" strokeWidth={1.6} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedImageIdx((prev) => (prev + 1) % images.length)}
+                      aria-label="Next angle"
+                      className="absolute right-3 top-1/2 -translate-y-1/2 h-10 w-10 flex items-center justify-center bg-white/90 text-neutral-950 hover:bg-neutral-950 hover:text-white transition-colors cursor-pointer"
+                    >
+                      <ChevronRight className="h-4 w-4" strokeWidth={1.6} />
+                    </button>
+                  </>
+                )}
+              </div>
+
+              {images.length > 1 && (
+                <div className="flex items-center justify-between text-xs text-neutral-500">
+                  <span className="truncate">{activeImg?.altText}</span>
+                  <span className="tabular-nums shrink-0 ml-4 text-neutral-800">
+                    {selectedImageIdx + 1} / {images.length}
+                  </span>
+                </div>
+              )}
             </div>
-          )}
+          </div>
         </div>
 
         {/* Right: Contiguous Purchase Module */}
@@ -248,7 +331,7 @@ export function ProductDetailPage() {
                 <button
                   key={color}
                   type="button"
-                  onClick={() => setSelectedColor(color)}
+                  onClick={() => handleSelectColor(color)}
                   className={`px-3.5 py-2 text-xs border transition-colors cursor-pointer ${
                     selectedColor === color
                       ? 'border-neutral-950 bg-neutral-950 text-white'
@@ -358,29 +441,39 @@ export function ProductDetailPage() {
           </div>
 
           {/* Primary Actions */}
-          <div className="flex gap-3 pt-2">
+          <div className="space-y-3 pt-2">
+            <div className="flex gap-3">
+              <button
+                type="button"
+                disabled={product.stockQuantity <= 0}
+                onClick={() => addToCart(product, selectedSize, selectedColor, 1)}
+                className="flex-1 py-3.5 px-6 bg-neutral-950 text-white text-xs font-semibold tracking-wide hover:bg-neutral-800 transition-colors flex items-center justify-center gap-2 disabled:opacity-40 cursor-pointer"
+              >
+                <ShoppingBag className="h-4 w-4" strokeWidth={1.6} />
+                {product.stockQuantity > 0 ? 'Add to Bag' : 'Sold Out'}
+              </button>
+              <button
+                type="button"
+                onClick={() => toggleWishlist(product)}
+                aria-label="Toggle Wishlist"
+                className="px-4 py-3.5 border border-neutral-300 text-neutral-900 hover:border-neutral-950 transition-colors cursor-pointer"
+              >
+                <Heart className="h-4 w-4" fill={saved ? 'currentColor' : 'none'} strokeWidth={1.6} />
+              </button>
+            </div>
             <button
               type="button"
               disabled={product.stockQuantity <= 0}
-              onClick={() => addToCart(product, selectedSize, selectedColor, 1)}
-              className="flex-1 py-3.5 px-6 bg-neutral-950 text-white text-xs font-semibold tracking-wide hover:bg-neutral-800 transition-colors flex items-center justify-center gap-2 disabled:opacity-40 cursor-pointer"
+              onClick={handleBuyNow}
+              className="w-full py-3 border border-neutral-950 bg-white text-neutral-950 text-xs font-semibold tracking-wide hover:bg-neutral-950 hover:text-white transition-colors disabled:opacity-40 cursor-pointer"
             >
-              <ShoppingBag className="h-4 w-4" strokeWidth={1.6} />
-              {product.stockQuantity > 0 ? 'Add to Bag' : 'Sold Out'}
-            </button>
-            <button
-              type="button"
-              onClick={() => toggleWishlist(product)}
-              aria-label="Toggle Wishlist"
-              className="px-4 py-3.5 border border-neutral-300 text-neutral-900 hover:border-neutral-950 transition-colors cursor-pointer"
-            >
-              <Heart className="h-4 w-4" fill={saved ? 'currentColor' : 'none'} strokeWidth={1.6} />
+              Buy Now — Express Checkout
             </button>
           </div>
 
           <Link
             to={`/virtual-try-on?product=${product.id}`}
-            className="block w-full py-3 text-center border border-neutral-950 text-neutral-950 text-xs font-medium tracking-wide hover:bg-neutral-950 hover:text-white transition-colors"
+            className="block w-full py-3 text-center border border-neutral-300 text-neutral-800 text-xs font-medium tracking-wide hover:border-neutral-950 hover:text-neutral-950 transition-colors"
           >
             Preview in Virtual Try-On Studio
           </Link>
@@ -498,6 +591,68 @@ export function ProductDetailPage() {
             ))}
           </div>
         </section>
+      )}
+
+      {/* Full-Screen Zoom Lightbox */}
+      {zoomOpen && activeImg && (
+        <div
+          className="fixed inset-0 z-50 bg-neutral-950/95 flex items-center justify-center p-4 md:p-10"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Zoomed product image"
+          onClick={() => setZoomOpen(false)}
+        >
+          <button
+            type="button"
+            onClick={() => setZoomOpen(false)}
+            aria-label="Close zoom"
+            className="absolute top-5 right-5 h-10 w-10 flex items-center justify-center bg-white/10 text-white hover:bg-white/25 transition-colors cursor-pointer"
+          >
+            <X className="h-5 w-5" />
+          </button>
+
+          {images.length > 1 && (
+            <>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setSelectedImageIdx((prev) => (prev - 1 + images.length) % images.length);
+                }}
+                aria-label="Previous angle"
+                className="absolute left-4 md:left-8 top-1/2 -translate-y-1/2 h-11 w-11 flex items-center justify-center bg-white/10 text-white hover:bg-white/25 transition-colors cursor-pointer"
+              >
+                <ChevronLeft className="h-5 w-5" />
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setSelectedImageIdx((prev) => (prev + 1) % images.length);
+                }}
+                aria-label="Next angle"
+                className="absolute right-4 md:right-8 top-1/2 -translate-y-1/2 h-11 w-11 flex items-center justify-center bg-white/10 text-white hover:bg-white/25 transition-colors cursor-pointer"
+              >
+                <ChevronRight className="h-5 w-5" />
+              </button>
+            </>
+          )}
+
+          <div className="max-w-3xl max-h-[85vh] w-full flex flex-col items-center gap-3" onClick={(e) => e.stopPropagation()}>
+            <img
+              src={activeImg.url}
+              alt={activeImg.altText}
+              className="max-h-[78vh] w-auto object-contain bg-neutral-900"
+              style={{
+                filter: activeImg.imageFilter && activeImg.imageFilter !== 'none' ? activeImg.imageFilter : undefined,
+              }}
+            />
+            <p className="text-xs text-neutral-300 text-center">
+              {activeImg.altText}
+              {images.length > 1 && <span className="ml-3 tabular-nums text-neutral-400">{selectedImageIdx + 1} / {images.length}</span>}
+            </p>
+          </div>
+        </div>
       )}
     </div>
   );

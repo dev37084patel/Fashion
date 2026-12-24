@@ -128,6 +128,9 @@ catalogRouter.get('/products', async (req, res) => {
     const color = typeof req.query.color === 'string' ? req.query.color.trim().toLowerCase() : '';
     const size = typeof req.query.size === 'string' ? req.query.size.trim().toLowerCase() : '';
     const occasion = typeof req.query.occasion === 'string' ? req.query.occasion.trim().toLowerCase() : '';
+    const material = typeof req.query.material === 'string' ? req.query.material.trim().toLowerCase() : '';
+    const minRating = req.query.minRating ? Number(req.query.minRating) : 0;
+    const minDiscount = req.query.minDiscount ? Number(req.query.minDiscount) : 0;
     const sort = typeof req.query.sort === 'string' ? req.query.sort : 'featured';
     const flag = typeof req.query.flag === 'string' ? req.query.flag : '';
     const minPrice = req.query.minPrice ? Number(req.query.minPrice) : 0;
@@ -144,7 +147,7 @@ catalogRouter.get('/products', async (req, res) => {
         activeCategoryId = cat[0].id;
         conditions.push(eq(products.categoryId, cat[0].id));
       } else {
-        res.json({ products: [], total: 0, page, limit, brands: [], subcategories: [] });
+        res.json({ products: [], total: 0, page, limit, brands: [], colors: [], sizes: [], materials: [], subcategories: [] });
         return;
       }
     }
@@ -189,7 +192,7 @@ catalogRouter.get('/products', async (req, res) => {
     if (flag === 'new') conditions.push(eq(products.isNewArrival, true));
     if (flag === 'bestseller') conditions.push(eq(products.isBestseller, true));
     if (flag === 'trending') conditions.push(eq(products.isTrending, true));
-    if (flag === 'exclusive') conditions.push(eq(products.isExclusive, true));
+    if (flag === 'exclusive' || flag === 'luxury') conditions.push(eq(products.isExclusive, true));
 
     if (minPrice > 0) {
       conditions.push(sql`COALESCE(${products.discountPriceInr}, ${products.priceInr}) >= ${minPrice}`);
@@ -203,6 +206,7 @@ catalogRouter.get('/products', async (req, res) => {
     if (sort === 'price_desc') orderClause = desc(sql`COALESCE(${products.discountPriceInr}, ${products.priceInr})`);
     if (sort === 'newest') orderClause = desc(products.createdAt);
     if (sort === 'rating') orderClause = desc(products.rating);
+    if (sort === 'popular') orderClause = desc(products.reviewCount);
 
     const allRows = await db
       .select()
@@ -214,6 +218,17 @@ catalogRouter.get('/products', async (req, res) => {
       if (color && !p.availableColors.some((c) => c.toLowerCase().includes(color))) return false;
       if (size && !p.availableSizes.some((s) => s.toLowerCase() === size)) return false;
       if (occasion && !(p.occasions ?? []).some((o) => o.toLowerCase().includes(occasion))) return false;
+      if (material) {
+        const specsText = Object.values(p.specifications ?? {}).join(' ').toLowerCase();
+        if (!specsText.includes(material) && !p.description.toLowerCase().includes(material)) return false;
+      }
+      if (minRating > 0 && Number(p.rating) < minRating) return false;
+      if (minDiscount > 0) {
+        const pct = p.discountPriceInr && p.priceInr > p.discountPriceInr
+          ? Math.round(((p.priceInr - p.discountPriceInr) / p.priceInr) * 100)
+          : 0;
+        if (pct < minDiscount) return false;
+      }
       return true;
     });
 
@@ -223,12 +238,25 @@ catalogRouter.get('/products', async (req, res) => {
     const hydrated = await hydrateProducts(slice);
 
     const brandSet = new Set(allRows.map((p) => p.brand));
+    const colorSet = new Set<string>();
+    const sizeSet = new Set<string>();
+    const materialSet = new Set<string>();
+    for (const p of allRows) {
+      for (const c of p.availableColors) colorSet.add(c);
+      for (const s of p.availableSizes) sizeSet.add(s);
+      const specs = p.specifications ?? {};
+      const mat = specs.Material || specs.Fabric || specs.Upper || specs.Strap || '';
+      if (mat) materialSet.add(mat.split(',')[0].trim());
+    }
     res.json({
       products: hydrated,
       total,
       page,
       limit,
       brands: Array.from(brandSet).sort(),
+      colors: Array.from(colorSet).sort(),
+      sizes: Array.from(sizeSet),
+      materials: Array.from(materialSet).sort().slice(0, 24),
       subcategories: availableSubs,
     });
   } catch (error) {
