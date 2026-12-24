@@ -1,12 +1,16 @@
-{
-  "projectId": "atlantean-advantage-q4flp",
-  "appId": "1:116977148314:web:aad74ba44d74c3afb2da23",
-  "apiKey": "AIzaSyBWQ4-AmlnN-11mEXob1tAzgkk8aYx12Jw",
-  "authDomain": "atlantean-advantage-q4flp.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-kalaluxuryaifash-95c82a9e-e503-43c7-b37c-901285870d2c",
-  "storageBucket": "atlantean-advantage-q4flp.firebasestorage.app",
-  "messagingSenderId": "116977148314",
-  "measurementId": "",
-  "oAuthClientId": "116977148314-r8f3rr1d6fchhbv73t1qrqo1gcu573el.apps.googleusercontent.com",
-  "recaptchaSiteKey": ""
-}
+
+import { initializeApp } from "firebase/app";
+import { getAuth } from "firebase/auth";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyA2xzA8SAkExRLs9hXf7mEs-2gel6xVVzs",
+  authDomain: "kalafashion.firebaseapp.com",
+  projectId: "kalafashion",
+  storageBucket: "kalafashion.firebasestorage.app",
+  messagingSenderId: "570695596348",
+  appId: "1:570695596348:web:afc4877ea08ed17af60639",
+  measurementId: "G-DT1Y2N7RMD"
+};
+
+const app = initializeApp(firebaseConfig);
+export const auth = getAuth(app); 
