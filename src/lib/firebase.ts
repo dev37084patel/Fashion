@@ -1,29 +1,67 @@
-import { initializeApp, getApps, getApp } from 'firebase/app';
+import { initializeApp, getApps, getApp, type FirebaseApp } from 'firebase/app';
 import {
+  createUserWithEmailAndPassword,
   getAuth,
   GoogleAuthProvider,
-  signInWithPopup,
+  sendEmailVerification,
+  sendPasswordResetEmail,
   signInWithCustomToken,
   signInWithEmailAndPassword,
-  createUserWithEmailAndPassword,
-  sendPasswordResetEmail,
-  sendEmailVerification,
+  signInWithPopup,
   signOut,
   updateProfile,
+  type Auth,
 } from 'firebase/auth';
-import firebaseConfig from '../../firebase-applet-config.json';
 
-const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
-export const auth = getAuth(app);
+const firebaseConfig = {
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY?.trim() || '',
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN?.trim() || '',
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID?.trim() || '',
+  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET?.trim() || '',
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID?.trim() || '',
+  appId: import.meta.env.VITE_FIREBASE_APP_ID?.trim() || '',
+};
+
+export const isFirebaseConfigured = Boolean(
+  firebaseConfig.apiKey && firebaseConfig.authDomain && firebaseConfig.projectId,
+);
+
+let app: FirebaseApp | null = null;
+let authInstance: Auth | null = null;
+
+if (isFirebaseConfigured) {
+  app = getApps().length ? getApp() : initializeApp(firebaseConfig);
+  authInstance = getAuth(app);
+} else {
+  console.warn(
+    'Firebase client environment variables (VITE_FIREBASE_API_KEY, VITE_FIREBASE_AUTH_DOMAIN, VITE_FIREBASE_PROJECT_ID) are not set yet.',
+  );
+}
+
+export const auth = authInstance;
+
+function requireConfiguredAuth(): Auth {
+  if (!authInstance) {
+    throw new Error(
+      'Firebase Authentication is not configured yet. Add your VITE_FIREBASE_* keys in Vercel Environment Variables (or .env) and redeploy.',
+    );
+  }
+  return authInstance;
+}
+
 export const googleAuthProvider = new GoogleAuthProvider();
 googleAuthProvider.setCustomParameters({ prompt: 'select_account' });
 
-export const signInWithGoogle = () => signInWithPopup(auth, googleAuthProvider);
-export const signInWithOtpToken = (customToken: string) => signInWithCustomToken(auth, customToken);
+export const signInWithGoogle = () => signInWithPopup(requireConfiguredAuth(), googleAuthProvider);
+
+export const signInWithOtpToken = (customToken: string) =>
+  signInWithCustomToken(requireConfiguredAuth(), customToken);
+
 export const signInWithEmail = (email: string, password: string) =>
-  signInWithEmailAndPassword(auth, email, password);
+  signInWithEmailAndPassword(requireConfiguredAuth(), email, password);
+
 export const registerWithEmail = async (name: string, email: string, password: string) => {
-  const credential = await createUserWithEmailAndPassword(auth, email, password);
+  const credential = await createUserWithEmailAndPassword(requireConfiguredAuth(), email, password);
   if (name.trim()) {
     await updateProfile(credential.user, { displayName: name.trim() });
   }
@@ -34,12 +72,17 @@ export const registerWithEmail = async (name: string, email: string, password: s
   }
   return credential;
 };
-export const resetPassword = (email: string) => sendPasswordResetEmail(auth, email);
+
+export const resetPassword = (email: string) =>
+  sendPasswordResetEmail(requireConfiguredAuth(), email);
+
 export const sendVerificationEmail = async () => {
-  if (auth.currentUser) {
-    await sendEmailVerification(auth.currentUser);
+  const current = authInstance?.currentUser;
+  if (current) {
+    await sendEmailVerification(current);
   }
 };
+
 // In-memory Bearer token for server-verified Email OTP sessions (never persisted to localStorage/sessionStorage).
 let otpSessionToken: string | null = null;
 const otpSessionListeners = new Set<(token: string | null) => void>();
@@ -63,23 +106,26 @@ export function subscribeOtpSession(listener: (token: string | null) => void): (
 }
 
 export function hasActiveSession(): boolean {
-  return Boolean(auth.currentUser || otpSessionToken);
+  return Boolean(authInstance?.currentUser || otpSessionToken);
 }
 
 export const logOut = async () => {
   setOtpSessionToken(null);
-  if (auth.currentUser) {
-    await signOut(auth);
+  if (authInstance?.currentUser) {
+    await signOut(authInstance);
   }
 };
 
 export const reloadCurrentUser = async (): Promise<boolean> => {
-  if (!auth.currentUser) return Boolean(otpSessionToken);
-  await auth.currentUser.reload();
-  return Boolean(auth.currentUser.emailVerified);
+  if (!authInstance?.currentUser) return Boolean(otpSessionToken);
+  await authInstance.currentUser.reload();
+  return Boolean(authInstance.currentUser.emailVerified);
 };
 
-export function getAuthErrorMessage(err: unknown, fallback = 'Authentication failed. Please try again.'): string {
+export function getAuthErrorMessage(
+  err: unknown,
+  fallback = 'Authentication failed. Please try again.',
+): string {
   const code = (err as { code?: string })?.code ?? '';
   switch (code) {
     case 'auth/invalid-credential':
@@ -115,12 +161,16 @@ export function getAuthErrorMessage(err: unknown, fallback = 'Authentication fai
 }
 
 export async function authFetch(input: string, init: RequestInit = {}): Promise<Response> {
-  await auth.authStateReady();
-  const user = auth.currentUser;
   const headers = new Headers(init.headers);
-  if (user) {
-    const token = await user.getIdToken();
-    headers.set('Authorization', `Bearer ${token}`);
+  if (authInstance) {
+    await authInstance.authStateReady();
+    const user = authInstance.currentUser;
+    if (user) {
+      const token = await user.getIdToken();
+      headers.set('Authorization', `Bearer ${token}`);
+    } else if (otpSessionToken) {
+      headers.set('Authorization', `Bearer ${otpSessionToken}`);
+    }
   } else if (otpSessionToken) {
     headers.set('Authorization', `Bearer ${otpSessionToken}`);
   }

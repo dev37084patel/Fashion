@@ -249,20 +249,30 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    const unsubscribeAuth = onAuthStateChanged(auth, async (user) => {
-      setFirebaseUser(user);
-      if (user || getOtpSessionToken()) {
-        await hydrateAuthenticatedSession();
-      } else {
-        clearAuthenticatedState();
-      }
-      setAuthLoading(false);
-    });
+    const unsubscribeAuth = auth
+      ? onAuthStateChanged(auth, async (user) => {
+          setFirebaseUser(user);
+          if (user || getOtpSessionToken()) {
+            await hydrateAuthenticatedSession();
+          } else {
+            clearAuthenticatedState();
+          }
+          setAuthLoading(false);
+        })
+      : (() => {
+          if (getOtpSessionToken()) {
+            hydrateAuthenticatedSession().finally(() => setAuthLoading(false));
+          } else {
+            clearAuthenticatedState();
+            setAuthLoading(false);
+          }
+          return () => {};
+        })();
 
     const unsubscribeOtp = subscribeOtpSession(async (token) => {
       if (token) {
         await hydrateAuthenticatedSession();
-      } else if (!auth.currentUser) {
+      } else if (!auth?.currentUser) {
         clearAuthenticatedState();
       }
       setAuthLoading(false);

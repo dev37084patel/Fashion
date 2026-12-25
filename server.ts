@@ -4,11 +4,13 @@ import rateLimit from 'express-rate-limit';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
+import { isDbConfigured } from './src/db/index.ts';
 import { catalogRouter } from './src/server/catalog.ts';
 import { commerceRouter } from './src/server/commerce.ts';
 import { aiRouter } from './src/server/ai.ts';
 import { adminRouter } from './src/server/admin.ts';
 import { authOtpRouter } from './src/server/auth-otp.ts';
+import { mockFallbackRouter } from './src/server/mock-fallback.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -54,15 +56,19 @@ async function startServer() {
 
   // Health endpoint
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, service: 'kala-fashion' });
+    res.json({ ok: true, service: 'kala-fashion', dbConfigured: isDbConfigured });
   });
 
-  // REST API routers
-  app.use('/api/auth', authOtpRouter);
-  app.use('/api', catalogRouter);
-  app.use('/api', commerceRouter);
-  app.use('/api/ai', aiRouter);
-  app.use('/api/admin', adminRouter);
+  // REST API routers (use in-memory catalog fallback when PostgreSQL is not configured)
+  if (isDbConfigured) {
+    app.use('/api/auth', authOtpRouter);
+    app.use('/api', catalogRouter);
+    app.use('/api', commerceRouter);
+    app.use('/api/ai', aiRouter);
+    app.use('/api/admin', adminRouter);
+  } else {
+    app.use('/api', mockFallbackRouter);
+  }
 
   // Error handler for API routes
   app.use('/api', (err: Error, _req: Request, res: Response, _next: NextFunction) => {
